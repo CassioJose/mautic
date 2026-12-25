@@ -1,0 +1,30 @@
+<?php
+
+namespace Mautic\StatsBundle\Aggregate;
+
+use Mautic\StatsBundle\Aggregate\Collection\StatCollection;
+use Mautic\StatsBundle\Event\AggregateStatRequestEvent;
+use Mautic\StatsBundle\Event\Options\FetchOptions;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+
+final readonly class Collector
+{
+    public function __construct(
+        private EventDispatcherInterface $eventDispatcher,
+    ) {
+    }
+
+    /**
+     * @param string $statName
+     */
+    public function fetchStats($statName, \DateTime $fromDateTime, \DateTime $toDateTime, ?FetchOptions $fetchOptions = null): StatCollection
+    {
+        $fetchOptions ??= new FetchOptions();
+
+        $event = new AggregateStatRequestEvent($statName, $fromDateTime, $toDateTime, $fetchOptions);
+
+        $this->eventDispatcher->dispatch($event);
+
+        return $event->getStatCollection();
+    }
+}

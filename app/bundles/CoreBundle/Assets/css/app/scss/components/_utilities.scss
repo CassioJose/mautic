@@ -1,0 +1,91 @@
+
+
+// Border
+// ---------------------------------------------
+.bdr-c-info { border-color: var(--support-info) !important; }
+
+.bsv-xs {
+  border-spacing: 0 5px;
+  border-collapse: separate;
+}
+
+.grid {
+  --grid--columns: 1;
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+.grid-cols-2 { --grid--columns: 2; }
+.grid-cols-3 { --grid--columns: 3; }
+.grid-cols-4 { --grid--columns: 4; }
+.grid-cols-5 { --grid--columns: 5; }
+.grid-cols-6 { --grid--columns: 6; }
+.grid-cols-7 { --grid--columns: 7; }
+.grid-cols-8 { --grid--columns: 8; }
+
+@media (min-width: $screen-md-min) {
+  .grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (min-width: $screen-lg-min) {
+  .grid {
+    grid-template-columns: repeat(var(--grid--columns), 1fr);
+  }
+}
+
+// background picture
+// ---------------------------------------------
+.bg-picture {
+  position: relative;
+  min-height: 210px;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: cover;
+
+  > .bg-picture-overlay {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background-color: fade(#000, 50%);
+  }
+
+  > .meta {
+    position: absolute;
+    left: 0;
+    right: 0;
+    &.top {
+      top: 0;
+    }
+    &.bottom {
+      bottom: 0;
+    }
+  }
+}
+
+// Animations
+.animation--slide-in-up { animation: animationSlideInUp var(--duration-expressive) forwards; }
+.animation--slide-in-down { animation: animationSlideInDown var(--duration-expressive) forwards; }
+.animation--slide-in-right { animation: animationSlideInRight var(--duration-expressive) forwards; }
+.animation--grow {
+  transition: transform var(--duration-expressive);
+  &:hover { transform: scale(1.02); }
+}
+
+@keyframes animationSlideInUp {
+  from { transform: translateY(20px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes animationSlideInDown {
+  from { transform: translateY(-20px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes animationSlideInRight {
+  from { transform: translateX(20px); opacity: 0; }
+  to   { transform: translateX(0); opacity: 1; }
+}

@@ -1,0 +1,244 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\IntegrationsBundle\EventListener;
+
+use DateTime;
+use Mautic\CoreBundle\Event\EntityPostDelete;
+use Mautic\CoreBundle\Event\EntityPostSave;
+use Mautic\IntegrationsBundle\Entity\FieldChange;
+use Mautic\IntegrationsBundle\Entity\FieldChangeRepository;
+use Mautic\IntegrationsBundle\Entity\ObjectMappingRepository;
+use Mautic\IntegrationsBundle\Event\InternalCompanyFieldChangesEvent;
+use Mautic\IntegrationsBundle\Event\InternalContactFieldChangesEvent;
+use Mautic\IntegrationsBundle\Exception\IntegrationNotFoundException;
+use Mautic\IntegrationsBundle\Exception\InvalidValueException;
+use Mautic\IntegrationsBundle\Helper\SyncIntegrationsHelper;
+use Mautic\IntegrationsBundle\Sync\Exception\ObjectNotFoundException;
+use Mautic\IntegrationsBundle\Sync\SyncDataExchange\Internal\Object\Contact;
+use Mautic\IntegrationsBundle\Sync\SyncDataExchange\MauticSyncDataExchange;
+use Mautic\IntegrationsBundle\Sync\VariableExpresser\VariableExpresserHelperInterface;
+use Mautic\LeadBundle\Entity\Company;
+use Mautic\LeadBundle\Entity\Lead;
+use Mautic\LeadBundle\Event as Events;
+use Mautic\LeadBundle\Event\LeadChangeCompanyEvent;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+
+final readonly class LeadSubscriber
+{
+    public function __construct(
+        private FieldChangeRepository $fieldChangeRepo,
+        private ObjectMappingRepository $objectMappingRepository,
+        private VariableExpresserHelperInterface $variableExpressor,
+        private SyncIntegrationsHelper $syncIntegrationsHelper,
+        private EventDispatcherInterface $dispatcher,
+    ) {
+    }
+
+    /**
+     * @throws IntegrationNotFoundException
+     * @throws ObjectNotFoundException
+     */
+    #[AsEventListener]
+    public function onLeadPostSave(EntityPostSave $event): void
+    {
+        $lead = $event->getEntity();
+        if (!$lead instanceof Lead) {
+            return;
+        }
+
+        if ($lead->isAnonymous()) {
+            // Do not track visitor changes
+            return;
+        }
+
+        if (defined('MAUTIC_INTEGRATION_SYNC_IN_PROGRESS')) {
+            // Don't track changes just made by an active sync
+            return;
+        }
+
+        if (!$this->syncIntegrationsHelper->hasObjectSyncEnabled(Contact::NAME)) {
+            // Only track if an integration is syncing with contacts
+            return;
+        }
+
+        $changes = $lead->getChanges(true);
+
+        if (!empty($changes['owner'])) {
+            // Force record of owner change if present in changelist
+            $changes['fields']['owner_id'] = $changes['owner'];
+        }
+
+        if (!empty($changes['points'])) {
+            // Add ability to update points custom field in target
+            $changes['fields']['points'] = $changes['points'];
+        }
+
+        if (isset($changes['fields'])) {
+            $this->recordFieldChanges($changes['fields'], $lead->getId(), Lead::class, $lead);
+        }
+
+        if (isset($changes['dnc_channel_status'])) {
+            $dncChanges = [];
+            foreach ($changes['dnc_channel_status'] as $channel => $change) {
+                $oldValue = $change['old_reason'] ?? '';
+                $newValue = $change['reason'];
+
+                $dncChanges['mautic_internal_dnc_'.$channel] = [$oldValue, $newValue];
+            }
+
+            $this->recordFieldChanges($dncChanges, $lead->getId(), Lead::class, $lead);
+        }
+    }
+
+    #[AsEventListener(
+        priority: 255
+    )]
+    public function onLeadPostDelete(EntityPostDelete $event): void
+    {
+        $lead = $event->getEntity();
+        if (!$lead instanceof Lead) {
+            return;
+        }
+
+        if ($lead->isAnonymous()) {
+            return;
+        }
+
+        $this->fieldChangeRepo->deleteEntitiesForObject((int) $lead->deletedId, Lead::class);
+        $this->objectMappingRepository->deleteEntitiesForObject((int) $lead->deletedId, MauticSyncDataExchange::OBJECT_CONTACT);
+    }
+
+    /**
+     * @throws IntegrationNotFoundException
+     * @throws ObjectNotFoundException
+     */
+    #[AsEventListener]
+    public function onCompanyPostSave(EntityPostSave $event): void
+    {
+        $company = $event->getEntity();
+        if (!$company instanceof Company) {
+            return;
+        }
+
+        if (defined('MAUTIC_INTEGRATION_SYNC_IN_PROGRESS')) {
+            // Don't track changes just made by an active sync
+            return;
+        }
+
+        if (!$this->syncIntegrationsHelper->hasObjectSyncEnabled(MauticSyncDataExchange::OBJECT_COMPANY)) {
+            // Only track if an integration is syncing with companies
+            return;
+        }
+
+        $changes = $company->getChanges(true);
+
+        if (!empty($changes['owner'])) {
+            // Force record of owner change if present in changelist
+            $changes['fields']['owner_id'] = $changes['owner'];
+        }
+
+        if (!isset($changes['fields'])) {
+            return;
+        }
+
+        $this->recordFieldChanges($changes['fields'], $company->getId(), Company::class, $company);
+    }
+
+    #[AsEventListener(
+        priority: 255
+    )]
+    public function onCompanyPostDelete(EntityPostDelete $event): void
+    {
+        $company = $event->getEntity();
+        if (!$company instanceof Company) {
+            return;
+        }
+
+        $this->fieldChangeRepo->deleteEntitiesForObject((int) $company->deletedId, Company::class);
+        $this->objectMappingRepository->deleteEntitiesForObject((int) $company->deletedId, MauticSyncDataExchange::OBJECT_COMPANY);
+    }
+
+    #[AsEventListener(
+        event: LeadChangeCompanyEvent::class,
+        priority: 128
+    )]
+    public function onLeadCompanyChange(Events\LeadChangeCompanyEvent $event): void
+    {
+        $lead = $event->getLead();
+
+        // This mechanism is not able to record multiple company changes.
+        $changes            = [];
+        $changes['company'] = [
+            0 => '',
+            1 => $lead->getCompany(),
+        ];
+
+        $this->recordFieldChanges($changes, $lead->getId(), Lead::class, $lead);
+    }
+
+    /**
+     * @throws IntegrationNotFoundException
+     */
+    private function recordFieldChanges(array $fieldChanges, string|int|null $objectId, string $objectType, object $object): void
+    {
+        $toPersist     = [];
+        $changedFields = [];
+        $objectId      = (int) $objectId;
+
+        foreach ($this->syncIntegrationsHelper->getEnabledIntegrations() as $integrationName) {
+            try {
+                $this->dispatchBeforeFieldChangesEvent($integrationName, $object);
+            } catch (InvalidValueException) {
+                continue; // Do not record changes for object and integration that has an invalid value.
+            }
+
+            foreach ($fieldChanges as $key => [$oldValue, $newValue]) {
+                $valueDAO          = $this->variableExpressor->encodeVariable($newValue);
+                $changedFields[]   = $key;
+                $fieldChangeEntity = new FieldChange()
+                    ->setObjectType($objectType)
+                    ->setObjectId($objectId)
+                    ->setModifiedAt(new DateTime())
+                    ->setColumnName($key)
+                    ->setColumnType($valueDAO->getType())
+                    ->setColumnValue($valueDAO->getValue())
+                    ->setIntegration($integrationName);
+
+                $toPersist[] = $fieldChangeEntity;
+            }
+        }
+
+        $this->fieldChangeRepo->deleteEntitiesForObjectByColumnName($objectId, $objectType, $changedFields);
+        $this->fieldChangeRepo->saveEntities($toPersist);
+        $this->fieldChangeRepo->detachEntities($toPersist);
+    }
+
+    /**
+     * @throws InvalidValueException
+     */
+    private function dispatchBeforeFieldChangesEvent(string $integrationName, object $object): void
+    {
+        if ($object instanceof Lead) {
+            $event = new InternalContactFieldChangesEvent($integrationName, $object);
+            if ($this->dispatcher->hasListeners($event::class)) {
+                $this->dispatcher->dispatch($event);
+            }
+
+            return;
+        }
+
+        if ($object instanceof Company) {
+            $event = new InternalCompanyFieldChangesEvent($integrationName, $object);
+            if ($this->dispatcher->hasListeners($event::class)) {
+                $this->dispatcher->dispatch($event);
+            }
+
+            return;
+        }
+
+        throw new InvalidValueException('An object type should be specified. None matches.');
+    }
+}

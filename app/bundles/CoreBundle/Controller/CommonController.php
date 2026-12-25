@@ -1,0 +1,650 @@
+<?php
+
+namespace Mautic\CoreBundle\Controller;
+
+use Doctrine\Persistence\ManagerRegistry;
+use Mautic\CoreBundle\Event\CustomTemplateEvent;
+use Mautic\CoreBundle\Factory\ModelFactory;
+use Mautic\CoreBundle\Helper\CoreParametersHelper;
+use Mautic\CoreBundle\Helper\DataExporterHelper;
+use Mautic\CoreBundle\Helper\ExportHelper;
+use Mautic\CoreBundle\Helper\InputHelper;
+use Mautic\CoreBundle\Helper\TrailingSlashHelper;
+use Mautic\CoreBundle\Helper\UserHelper;
+use Mautic\CoreBundle\Model\AbstractCommonModel;
+use Mautic\CoreBundle\Model\NotificationModel;
+use Mautic\CoreBundle\Security\Permissions\CorePermissions;
+use Mautic\CoreBundle\Service\FlashBag;
+use Mautic\CoreBundle\Translation\Translator;
+use Mautic\PageBundle\Controller\PublicController;
+use Mautic\PageBundle\Entity\Page;
+use Mautic\PageBundle\Model\PageModel;
+use Mautic\UserBundle\Entity\User;
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Symfony\Component\Routing\RouterInterface;
+use Symfony\Contracts\Service\Attribute\Required;
+use Twig\Environment;
+
+class CommonController extends AbstractController implements MauticController
+{
+    use FormThemeTrait;
+
+    protected ?User $user;
+
+    private PageModel $pageModel;
+
+    private NotificationModel $notificationModel;
+
+    protected RouterInterface $router;
+
+    protected HttpKernelInterface $httpKernel;
+
+    protected Environment $twig;
+
+    #[Required]
+    public function autowireCommonController(
+        PageModel $pageModel,
+        NotificationModel $notificationModel,
+        RouterInterface $router,
+        HttpKernelInterface $httpKernel,
+        Environment $twig,
+    ): void {
+        $this->pageModel = $pageModel;
+        $this->notificationModel = $notificationModel;
+        $this->router = $router;
+        $this->httpKernel = $httpKernel;
+        $this->twig = $twig;
+    }
+
+    /**
+     * @param ModelFactory<object> $modelFactory
+     */
+    public function __construct(
+        protected ManagerRegistry $doctrine,
+        protected ModelFactory $modelFactory,
+        UserHelper $userHelper,
+        protected CoreParametersHelper $coreParametersHelper,
+        protected EventDispatcherInterface $dispatcher,
+        protected Translator $translator,
+        private readonly FlashBag $flashBag,
+        private readonly RequestStack $requestStack,
+        protected CorePermissions $security,
+    ) {
+        $this->user = $userHelper->getUser();
+    }
+
+    protected function getCurrentRequest(): Request
+    {
+        $request = $this->requestStack->getCurrentRequest();
+        if (null === $request) {
+            throw new \RuntimeException('Request is not set.');
+        }
+
+        return $request;
+    }
+
+    /**
+     * Check if a security level is granted.
+     */
+    protected function accessGranted($level): bool
+    {
+        return in_array($level, $this->getPermissions());
+    }
+
+    /**
+     * Override this method in your controller
+     * for easy access to the permissions.
+     *
+     * @return mixed[]
+     */
+    protected function getPermissions(): array
+    {
+        return [];
+    }
+
+    protected function getModel(string $modelNameKey): AbstractCommonModel
+    {
+        return $this->modelFactory->getModel($modelNameKey);
+    }
+
+    /**
+     * Forwards the request to another controller and include the POST.
+     *
+     * @param string               $controller The controller name (a string like BlogBundle:Post:index)
+     * @param array<string, mixed> $request    An array of request parameters
+     * @param array<string, mixed> $path       An array of path parameters
+     * @param array                $query      An array of query parameters
+     *
+     * @return Response A Response instance
+     */
+    protected function forwardWithPost(string $controller, array $request = [], array $path = [], array $query = []): Response
+    {
+        $path['_controller'] = $controller;
+        $subRequest          = $this->requestStack->getCurrentRequest()->duplicate($query, $request, $path);
+
+        return $this->httpKernel->handle($subRequest, HttpKernelInterface::SUB_REQUEST);
+    }
+
+    /**
+     * @param array<string, string> $parameters
+     */
+    protected function eventAwareRenderView(string &$contentTemplate, array &$parameters, ?Request $request = null): string
+    {
+        if ($this->dispatcher->hasListeners(CustomTemplateEvent::class)) {
+            $event = $this->dispatcher->dispatch(new CustomTemplateEvent($request, $contentTemplate, $parameters));
+
+            $contentTemplate   = $event->getTemplate();
+            $parameters        = $event->getVars(); // @phpstan-ignore parameterByRef.type
+        }
+
+        // It's not uncommon that the vars are array of mixed. Not just strings. I beliveve this is Symfony's issue.
+        return $this->renderView($contentTemplate, $parameters);
+    }
+
+    /**
+     * Determines if ajax content should be returned or direct content (page refresh).
+     * @param array<string, mixed> $args
+     */
+    protected function delegateView(array $args): Response
+    {
+        $request = $this->getCurrentRequest();
+        $bundle  = $request->query->get('bundle');
+        $bundle  = $bundle ? strtolower(InputHelper::alphanum($bundle)) : '';
+
+        // Used for error handling
+        if (!defined('MAUTIC_DELEGATE_VIEW')) {
+            define('MAUTIC_DELEGATE_VIEW', 1);
+        }
+
+        if (!isset($args['viewParameters']['currentRoute']) && isset($args['passthroughVars']['route'])) {
+            $args['viewParameters']['currentRoute'] = $args['passthroughVars']['route'];
+        }
+
+        if (!isset($args['passthroughVars']['inBuilder']) && $inBuilder = $request->attributes->all()['inBuilder'] ?? $request->query->all()['inBuilder'] ?? $request->request->all()['inBuilder'] ?? null) {
+            $args['passthroughVars']['inBuilder'] = (bool) $inBuilder;
+        }
+
+        if (!isset($args['viewParameters']['mauticContent'])) {
+            if (isset($args['passthroughVars']['mauticContent'])) {
+                $mauticContent = $args['passthroughVars']['mauticContent'];
+            } else {
+                $mauticContent = $bundle;
+            }
+            $args['viewParameters']['mauticContent'] = $mauticContent;
+        }
+
+        if ($request->isXmlHttpRequest() && !($request->attributes->all()['ignoreAjax'] ?? $request->query->all()['ignoreAjax'] ?? $request->request->all()['ignoreAjax'] ?? false)) {
+            return $this->ajaxAction($request, $args);
+        }
+
+        $parameters = $args['viewParameters'] ?? [];
+        $template   = $args['contentTemplate'];
+
+        $code     = $args['responseCode'] ?? 200;
+        $response = new Response('', $code);
+
+        if ($this->dispatcher->hasListeners(CustomTemplateEvent::class)) {
+            $event = $this->dispatcher->dispatch(new CustomTemplateEvent($request, $template, $parameters));
+
+            $template   = $event->getTemplate();
+            $parameters = $event->getVars();
+        }
+
+        $parameters['mauticTemplate'] = $template;
+
+        $parameters['mauticTemplateVars'] = $parameters;
+
+        return $this->render($template, $parameters, $response);
+    }
+
+    /**
+     * Determines if a redirect response should be returned or a Json response directing the ajax call to force a page
+     * refresh.
+     */
+    protected function delegateRedirect(string $url): JsonResponse|RedirectResponse
+    {
+        $request = $this->getCurrentRequest();
+
+        if ($request->isXmlHttpRequest()) {
+            return new JsonResponse(['redirect' => $url]);
+        }
+
+        return $this->redirect($url);
+    }
+
+    /**
+     * Redirects URLs with trailing slashes in order to prevent 404s.
+     */
+    public function removeTrailingSlashAction(Request $request, TrailingSlashHelper $trailingSlashHelper): RedirectResponse
+    {
+        return $this->redirect($trailingSlashHelper->getSafeRedirectUrl($request), Response::HTTP_MOVED_PERMANENTLY);
+    }
+
+    /**
+     * Redirects /s and /s/ to /s/dashboard.
+     */
+    public function redirectSecureRootAction(): RedirectResponse
+    {
+        return $this->redirectToRoute('mautic_dashboard_index', [], 301);
+    }
+
+    /**
+     * Redirects controller if not ajax or retrieves html output for ajax request.
+     *
+     * @param array<string, mixed> $args [returnUrl, viewParameters, contentTemplate, passthroughVars, flashes, forwardController]
+     */
+    protected function postActionRedirect(array $args = []): RedirectResponse|Response
+    {
+        $request = $this->getCurrentRequest();
+
+        $returnUrl = array_key_exists('returnUrl', $args) ? $args['returnUrl'] : $this->generateUrl('mautic_dashboard_index');
+        $flashes   = array_key_exists('flashes', $args) ? $args['flashes'] : [];
+
+        // forward the controller by default
+        $args['forwardController'] = (array_key_exists('forwardController', $args)) ? $args['forwardController'] : true;
+
+        if (!empty($flashes)) {
+            foreach ($flashes as $flash) {
+                $this->addFlashMessage(
+                    $flash['msg'],
+                    !empty($flash['msgVars']) ? $flash['msgVars'] : [],
+                    !empty($flash['type']) ? $flash['type'] : 'notice',
+                    !empty($flash['domain']) ? $flash['domain'] : 'flashes'
+                );
+            }
+        }
+
+        if (isset($args['passthroughVars']['closeModal'])) {
+            $args['passthroughVars']['updateMainContent'] = true;
+        }
+
+        if (!$request->isXmlHttpRequest() || !empty($args['ignoreAjax'])) {
+            $code = $args['responseCode'] ?? 302;
+
+            return $this->redirect($returnUrl, $code);
+        }
+
+        // load by ajax
+        return $this->ajaxAction($request, $args);
+    }
+
+    /**
+     * Generates html for ajax request.
+     *
+     * @param array<string, mixed> $args [parameters, contentTemplate, passthroughVars, forwardController]
+     */
+    public function ajaxAction(Request $request, array $args = []): Response
+    {
+        if (!defined('MAUTIC_AJAX_VIEW')) {
+            define('MAUTIC_AJAX_VIEW', 1);
+        }
+
+        $parameters      = array_key_exists('viewParameters', $args) ? $args['viewParameters'] : [];
+        $contentTemplate = array_key_exists('contentTemplate', $args) ? $args['contentTemplate'] : '';
+        $passthrough     = array_key_exists('passthroughVars', $args) ? $args['passthroughVars'] : [];
+        $forward         = array_key_exists('forwardController', $args) ? $args['forwardController'] : false;
+        $code            = array_key_exists('responseCode', $args) ? $args['responseCode'] : 200;
+
+        /*
+         * Return json response if this is a modal
+         */
+        if (!empty($passthrough['closeModal']) && empty($passthrough['updateModalContent']) && empty($passthrough['updateMainContent'])) {
+            return new JsonResponse($passthrough);
+        }
+
+        // set the route to the returnUrl
+        if (empty($passthrough['route']) && !empty($args['returnUrl'])) {
+            $passthrough['route'] = $args['returnUrl'];
+        }
+
+        if (!empty($passthrough['route'])) {
+            // Add the ajax route to the request so that the desired route is fed to plugins rather than the current request
+            $baseUrl       = $request->getBaseUrl();
+            $routePath     = str_replace($baseUrl, '', $passthrough['route']);
+            $ajaxRouteName = false;
+
+            try {
+                $routeParams   = $this->router->match($routePath);
+                $ajaxRouteName = $routeParams['_route'];
+
+                $request->attributes->set(
+                    'ajaxRoute',
+                    [
+                        '_route'        => $ajaxRouteName,
+                        '_route_params' => $routeParams,
+                    ]
+                );
+            } catch (\Exception) {
+                // do nothing
+            }
+
+            // breadcrumbs may fail as it will retrieve the crumb path for currently loaded URI so we must override
+            $request->query->set('overrideRouteUri', $passthrough['route']);
+            if ($ajaxRouteName) {
+                if (isset($routeParams['objectAction'])) {
+                    // action urls share same route name so tack on the action to differentiate
+                    $ajaxRouteName .= "|{$routeParams['objectAction']}";
+                }
+                $request->query->set('overrideRouteName', $ajaxRouteName);
+            }
+        }
+
+        // Ajax call so respond with json
+        $newContent = '';
+        $ignoreAjax = $request->attributes->all()['ignoreAjax'] ?? $request->query->all()['ignoreAjax'] ?? $request->request->all()['ignoreAjax'] ?? false; // get the value here as the forward can overwrite it.
+        if ($contentTemplate) {
+            if ($forward) {
+                // the content is from another controller action so we must retrieve the response from it instead of
+                // directly parsing the template
+                $query                 = ['ignoreAjax' => true, 'subrequest' => true];
+                $parameters['request'] = $request;
+                $newContentResponse    = $this->forward($contentTemplate, $parameters, $query);
+                if ($newContentResponse instanceof RedirectResponse) {
+                    $passthrough['redirect'] = $newContentResponse->getTargetUrl();
+                    $passthrough['route']    = false;
+                } else {
+                    $newContent = $newContentResponse->getContent();
+                }
+            } else {
+                $parameters['mauticTemplate']     = $contentTemplate;
+                $parameters['mauticTemplateVars'] = $parameters;
+
+                $GLOBALS['MAUTIC_AJAX_DIRECT_RENDER'] = 1; // for error handling
+                $newContent                           = $this->eventAwareRenderView($contentTemplate, $parameters, $request);
+
+                unset($GLOBALS['MAUTIC_AJAX_DIRECT_RENDER']);
+            }
+        }
+
+        // there was a redirect within the controller leading to a double call of this function so just return the content
+        // to prevent newContent from being json
+        if ($ignoreAjax) {
+            return new Response($newContent, $code);
+        }
+
+        // render flashes
+        $passthrough['flashes'] = $this->getFlashContent();
+
+        if (!defined('MAUTIC_INSTALLER')) {
+            // Prevent error in case installer is loaded via dev environment
+            $passthrough['notifications'] = $this->getNotificationContent();
+        }
+
+        $tmpl = $parameters['tmpl'] ?? $request->attributes->all()['tmpl'] ?? $request->query->all()['tmpl'] ?? $request->request->all()['tmpl'] ?? 'index';
+        if ('index' == $tmpl) {
+            $updatedContent = [];
+            if (!empty($newContent)) {
+                $updatedContent['newContent'] = $newContent;
+            }
+
+            $dataArray = array_merge(
+                $passthrough,
+                $updatedContent
+            );
+        } else {
+            // just retrieve the content
+            $dataArray = array_merge(
+                $passthrough,
+                ['newContent' => $newContent]
+            );
+        }
+
+        return new JsonResponse($dataArray, $code);
+    }
+
+    /**
+     * Get's the content of error page.
+     */
+    protected function renderException(\Exception $e): Response
+    {
+        $request = $this->getCurrentRequest();
+
+        $parameters = ['exception' => $e];
+        $query      = ['ignoreAjax' => true, 'subrequest' => true];
+
+        return $this->forwardWithPost(
+            ExceptionController::class.'::showAction',
+            $request->request->all(),
+            $parameters,
+            array_merge($query, $request->query->all())
+        );
+    }
+
+    /**
+     * Executes an action defined in route.
+     *
+     * @param string $objectAction
+     * @param int    $objectId
+     * @param int    $objectSubId
+     * @param string $objectModel
+     */
+    public function executeAction(Request $request, $objectAction, $objectId = 0, $objectSubId = 0, $objectModel = ''): Response
+    {
+        if (method_exists($this, $objectAction.'Action')) {
+            return $this->forward(
+                static::class.'::'.$objectAction.'Action',
+                array_merge(
+                    [
+                        'objectId'    => $objectId,
+                        'objectModel' => $objectModel,
+                    ],
+                    $request->attributes->all(),
+                ),
+                $request->query->all()
+            );
+        }
+
+        return $this->notFound();
+    }
+
+    /**
+     * @throws AccessDeniedHttpException
+     */
+    protected function throwAccessDenied(string $msg = 'mautic.core.url.error.401'): never
+    {
+        throw new AccessDeniedHttpException($this->translator->trans($msg, ['%url%' => $this->getCurrentRequest()->getRequestUri()]));
+    }
+
+    /**
+     * @return array{type: string, msg: string}
+     */
+    protected function getAccessDeniedFlash(): array
+    {
+        return [
+            'type' => 'error',
+            'msg'  => $this->translator->trans('mautic.core.error.accessdenied', [], 'flashes'),
+        ];
+    }
+
+    /**
+     * Generate 404 not found message.
+     */
+    protected function notFound(string $msg = 'mautic.core.url.error.404'): Response
+    {
+        $request = $this->getCurrentRequest();
+        $page404 = $this->coreParametersHelper->get('404_page');
+        if (!empty($page404)) {
+            $page = $this->pageModel->getEntity($page404);
+            if ($page instanceof Page && $page->getIsPublished() && !empty($page->getCustomHtml())) {
+                $slug     = $this->pageModel->generateSlug($page);
+                $response = $this->forward(
+                    PublicController::class.'::indexAction',
+                    [
+                        'slug'            => $slug,
+                        'ignore_mismatch' => true,
+                    ]
+                );
+
+                return new Response($response->getContent(), Response::HTTP_NOT_FOUND, $response->headers->all());
+            }
+        }
+
+        return $this->renderException(
+            new NotFoundHttpException(
+                $this->translator->trans(
+                    $msg,
+                    [
+                        '%url%' => $request->getRequestUri(),
+                    ]
+                )
+            )
+        );
+    }
+
+    /**
+     * Returns a json encoded access denied error for modal windows.
+     */
+    protected function modalAccessDenied(string $msg = 'mautic.core.error.accessdenied'): JsonResponse
+    {
+        return new JsonResponse([
+            'error' => $this->translator->trans($msg, [], 'flashes'),
+        ]);
+    }
+
+    /**
+     * Updates list filters, order, limit.
+     *
+     * @param string|null $name
+     */
+    protected function setListFilters($name = null): void
+    {
+        $request = $this->getCurrentRequest();
+
+        $session = $request->getSession();
+
+        if (empty($name)) {
+            $name = InputHelper::clean($request->query->get('name'));
+        }
+        $name = 'mautic.'.$name;
+
+        if (false === $request->query->has('orderby') && false === $session->has("{$name}.orderbydir")) {
+            $session->set("{$name}.orderbydir", $this->getDefaultOrderDirection());
+        }
+
+        if ($request->query->has('orderby')) {
+            $orderBy = InputHelper::clean($request->query->get('orderby'), true);
+            $dir     = $session->get("{$name}.orderbydir", 'ASC');
+            $dir     = $orderBy === $session->get("{$name}.orderby") || false === $session->has("{$name}.orderby") ? (('ASC' == $dir) ? 'DESC' : 'ASC') : $dir;
+            $session->set("{$name}.orderby", $orderBy);
+            $session->set("{$name}.orderbydir", $dir);
+        }
+
+        if ($request->query->has('limit')) {
+            $limit = (int) $request->query->get('limit');
+            $session->set("{$name}.limit", $limit);
+        }
+
+        if ($request->query->has('filterby')) {
+            $filter  = InputHelper::clean($request->query->get('filterby'), true);
+            $value   = InputHelper::clean($request->query->all()['value'] ?? '', true);
+            $filters = $session->get("{$name}.filters", []);
+
+            if ('' == $value) {
+                if (isset($filters[$filter])) {
+                    unset($filters[$filter]);
+                }
+            } else {
+                $filters[$filter] = [
+                    'column' => $filter,
+                    'expr'   => 'like',
+                    'value'  => $value,
+                    'strict' => false,
+                ];
+            }
+
+            $session->set("{$name}.filters", $filters);
+        }
+    }
+
+    /**
+     * Renders flashes' HTML.
+     */
+    protected function getFlashContent(): string
+    {
+        return $this->renderView('@MauticCore/Notification/flash_messages.html.twig');
+    }
+
+    /**
+     * Renders notification info for ajax.
+     *
+     * @return array<string, mixed>
+     */
+    protected function getNotificationContent(?Request $request = null): array
+    {
+        $request ??= $this->getCurrentRequest();
+
+        $afterId = $request->attributes->all()['mauticLastNotificationId'] ?? $request->query->all()['mauticLastNotificationId'] ?? $request->request->all()['mauticLastNotificationId'] ?? null;
+        if (!is_int($afterId) && !is_string($afterId)) {
+            $afterId = null;
+        }
+
+        [$notifications, $showNewIndicator, $updateMessage] = $this->notificationModel->getNotificationContent($afterId, false, 200);
+
+        $lastNotification = reset($notifications);
+
+        return [
+            'content' => ($notifications || $updateMessage) ? $this->renderView('@MauticCore/Notification/notification_messages.html.twig', [
+                'notifications' => $notifications,
+                'updateMessage' => $updateMessage,
+            ]) : '',
+            'lastId'              => (!empty($lastNotification)) ? $lastNotification['id'] : $afterId,
+            'hasNewNotifications' => $showNewIndicator,
+            'updateAvailable'     => (!empty($updateMessage)),
+        ];
+    }
+
+    /**
+     * @param string       $message
+     * @param array<mixed> $messageVars
+     */
+    protected function addFlashMessage($message, array $messageVars = [], string $level = FlashBag::LEVEL_NOTICE, string|false|null $domain = 'flashes', ?bool $addNotification = false): void
+    {
+        $this->flashBag->add($message, $messageVars, $level, $domain, $addNotification);
+    }
+
+    protected function exportResultsAs(array|\Iterator $toExport, $type, $filename, ExportHelper $exportHelper): StreamedResponse
+    {
+        if (!in_array($type, $exportHelper->getSupportedExportTypes())) {
+            throw new BadRequestHttpException($this->translator->trans('mautic.error.invalid.export.type', ['%type%' => $type]));
+        }
+
+        $dateFormat = $this->coreParametersHelper->get('date_format_dateonly');
+        $dateFormat = str_replace('--', '-', preg_replace('/[^a-zA-Z]/', '-', $dateFormat));
+        $filename   = strtolower($filename.'_'.new \DateTime()->format($dateFormat).'.'.$type);
+        if (empty($toExport)) {
+            $toExport[] = [$this->translator->trans('mautic.core.noresults.header')];
+        }
+
+        return $exportHelper->exportDataAs($toExport, $type, $filename);
+    }
+
+    /**
+     * Standard function to generate an array of data via any model's "getEntities" method.
+     *
+     * Overwrite in your controller if required.
+     *
+     * @param AbstractCommonModel<object> $model
+     */
+    protected function getDataForExport(AbstractCommonModel $model, array $args, ?callable $resultsCallback = null, int $start = 0): ?array
+    {
+        $data = new DataExporterHelper();
+
+        return $data->getDataForExport($start, $model, $args, $resultsCallback);
+    }
+
+    protected function getDefaultOrderDirection(): string
+    {
+        return 'ASC';
+    }
+}

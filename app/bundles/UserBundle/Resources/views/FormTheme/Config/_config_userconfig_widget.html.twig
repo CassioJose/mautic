@@ -1,0 +1,138 @@
+{% block _config_userconfig_widget %}
+{% set fields = form.children %}
+{% set fieldKeys = fields|keys %}
+
+
+    <h4 class="fw-semibold mt-48 mb-5">{{ 'mautic.open_id.config.header'|trans }}</h4>
+    <div class="text-muted small pb-16">{{ 'mautic.open_id.config.header.description'|trans }}</div>
+    <div class="row">
+        <div class="panel panel-default mb-16">
+            <div class="panel-body">
+                {% if fields.open_id_is_enabled is defined %}
+                    <div class="row">
+                        <div class="col-xs-12">
+                            {{ form_row(fields.open_id_is_enabled) }}
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% if fields.open_id_is_required is defined %}
+                    <div class="row">
+                        <div class="col-xs-12">
+                            {{ form_row(fields.open_id_is_required) }}
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% if fields.open_id_is_user_registration_allowed is defined %}
+                    <div class="row">
+                        <div class="col-xs-12">
+                            {{ form_row(fields.open_id_is_user_registration_allowed) }}
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% if fields.open_id_registered_user_role is defined %}
+                    <div class="row">
+                        <div class="col-xs-12">
+                            {{ form_row(fields.open_id_registered_user_role) }}
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% if fields.open_id_client_url is defined %}
+                    <div class="row">
+                        <div class="col-xs-12">
+                            {{ form_row(fields.open_id_client_url) }}
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% if fields.open_id_client_id is defined %}
+                    <div class="row">
+                        <div class="col-xs-12">
+                            {{ form_row(fields.open_id_client_id) }}
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% if fields.open_id_client_secret is defined %}
+                    <div class="row">
+                        <div class="col-xs-12">
+                            {{ form_row(fields.open_id_client_secret) }}
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% if fields.open_id_mapping_field is defined %}
+                    <div class="row">
+                        <div class="col-xs-12">
+                            {{ form_row(fields.open_id_mapping_field) }}
+                        </div>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+{% if fieldKeys|filter(v => v in ['saml_idp_metadata', 'saml_idp_own_certificate', 'saml_idp_own_private_key', 'saml_idp_own_password'])|length > 0 %}
+    <h4 class="fw-semibold mt-48 mb-5">{{ 'mautic.user.config.header.saml'|trans }}</h4>
+    <div class="text-muted small pb-16">{{ 'mautic.core.config.header.saml.description'|trans }}</div>
+    <div class="row">
+        <div class="panel panel-default mb-16">
+            <div class="panel-body">
+                <div class="row">
+                    {% if fields.saml_idp_entity_id is defined %}
+                        <div class="col-xs-12">
+                            {{ form_row(fields.saml_idp_entity_id) }}
+                        </div>
+                    {% endif %}
+                    <div class="col-xs-12">
+                        {{ form_row(fields.saml_idp_metadata, {'fieldValue': formConfig.parameters.saml_idp_metadata}) }}
+                    </div>
+                    <div class="col-xs-12">
+                        {{ form_row(fields.saml_idp_default_role) }}
+                    </div>
+                </div>
+
+                <hr />
+                <div class="alert alert-info">{{ 'mautic.user.config.form.saml.idp_attributes'|trans }}</div>
+
+                <div class="row">
+                    <div class="col-xs-12">
+                        {{ form_row(fields.saml_idp_email_attribute) }}
+                    </div>
+                    <div class="col-xs-12">
+                        {{ form_row(fields.saml_idp_username_attribute) }}
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-xs-12">
+                        {{ form_row(fields.saml_idp_firstname_attribute) }}
+                    </div>
+                    <div class="col-xs-12">
+                        {{ form_row(fields.saml_idp_lastname_attribute) }}
+                    </div>
+                </div>
+
+                <hr />
+                <div class="alert alert-info">{{ 'mautic.user.config.form.saml.idp.own_certificate.description'|trans }}</div>
+
+                <div class="row">
+                    <div class="col-xs-12">
+                        {{ form_row(fields.saml_idp_own_certificate, {'fieldValue': formConfig.parameters.saml_idp_own_certificate}) }}
+                    </div>
+                    <div class="col-xs-12">
+                        {{ form_row(fields.saml_idp_own_private_key, {'fieldValue': formConfig.parameters.saml_idp_own_private_key}) }}
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-xs-12">
+                        {{ form_row(fields.saml_idp_own_password) }}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+{% endif %}
+{% endblock %}

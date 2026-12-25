@@ -1,0 +1,92 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\PointBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\CoreBundle\Entity\IpAddress;
+use Mautic\LeadBundle\Entity\Lead;
+
+#[ORM\Entity(repositoryClass: LeadTriggerLogRepository::class)]
+#[ORM\Table(name: self::TABLE_NAME)]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+class LeadTriggerLog
+{
+    public const string TABLE_NAME = 'point_lead_event_log';
+
+    /**
+     * @var TriggerEvent
+     */
+    #[ORM\Id]
+    #[ORM\ManyToOne(targetEntity: TriggerEvent::class, inversedBy: 'log')]
+    #[ORM\JoinColumn(name: 'event_id', nullable: false, onDelete: 'CASCADE')]
+    private $event;
+
+    /**
+     * @var Lead
+     */
+    #[ORM\Id]
+    #[ORM\ManyToOne(targetEntity: Lead::class)]
+    #[ORM\JoinColumn(name: 'lead_id', nullable: false, onDelete: 'CASCADE')]
+    private $lead;
+
+    #[ORM\ManyToOne(targetEntity: IpAddress::class, cascade: ['persist', 'detach'])]
+    #[ORM\JoinColumn(name: 'ip_id', onDelete: 'SET NULL')]
+    private ?IpAddress $ipAddress = null;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_fired', type: 'datetime')]
+    private $dateFired;
+
+    /**
+     * @return \DateTimeInterface|null
+     */
+    public function getDateFired()
+    {
+        return $this->dateFired;
+    }
+
+    public function setDateFired(?\DateTimeInterface $dateFired): void
+    {
+        $this->dateFired = $dateFired;
+    }
+
+    public function getIpAddress(): ?IpAddress
+    {
+        return $this->ipAddress;
+    }
+
+    public function setIpAddress(?IpAddress $ipAddress): void
+    {
+        $this->ipAddress = $ipAddress;
+    }
+
+    /**
+     * @return Lead|null
+     */
+    public function getLead()
+    {
+        return $this->lead;
+    }
+
+    public function setLead(Lead $lead): void
+    {
+        $this->lead = $lead;
+    }
+
+    /**
+     * @return TriggerEvent|null
+     */
+    public function getEvent()
+    {
+        return $this->event;
+    }
+
+    public function setEvent(TriggerEvent $event): void
+    {
+        $this->event = $event;
+    }
+}

@@ -1,0 +1,78 @@
+{#
+  Variables
+    - form
+    - notification
+    - integration (\Mautic\NotificationBundle\Integration\OneSignalIntegration)
+    - forceTypeSelection (optional, bool, default = false)
+        Only defined when editing notification
+#}
+{% extends '@MauticCore/Default/content.html.twig' %}
+
+{% block mauticContent %}mobile_notification{% endblock %}
+
+{% block headerTitle %}
+  {% if notification.id %}
+    {{ 'mautic.notification.mobile.header.edit'|trans({'%name%': notification.name}) }}
+  {% else %}
+    {{ 'mautic.notification.mobile.header.new'|trans }}
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+  {% set integrationSettings = integration ? integration.integrationFeatureSettings : {} %}
+  {{ form_start(form) }}
+  <div class="box-layout">
+      <div class="col-md-9 height-auto">
+          <div class="row">
+              <div class="col-xs-12">
+
+                  {% set detailsContent %}
+                          <div class="row">
+                              <div class="col-md-6">
+                                  {{- form_row(form.name) -}}
+                                  {{- form_row(form.heading) -}}
+                                  {{- form_row(form.url) -}}
+                              </div>
+                              <div class="col-md-6">{{ form_row(form.message) }}</div>
+                          </div>
+                  {% endset %}
+                  {% set dataContent %}
+                          <div class="row">
+                              <div class="col-md-6">{{ form_row(form.mobileSettings.additional_data) }}</div>
+                          </div>
+                  {% endset %}
+                  {% set notificationTabs = [
+                      {'id': 'notification-container', 'label': 'mautic.core.details', 'content': detailsContent, 'className': 'p-16'},
+                      {'id': 'data-notification-container', 'label': 'mautic.notification.tab.data', 'content': dataContent, 'className': 'p-16'}
+                  ] %}
+                  {% if form.mobileSettings.ios_sound is defined %}
+                      {% set iosContent %}{{ include('@MauticNotification/MobileNotification/_ios_settings.html.twig', {'form': form.mobileSettings}) }}{% endset %}
+                      {% set notificationTabs = notificationTabs|merge([{'id': 'ios-notification-container', 'label': 'mautic.notification.tab.ios', 'content': iosContent, 'className': 'p-16'}]) %}
+                      {% endif %}
+                  {% if form.mobileSettings.android_sound is defined %}
+                      {% set androidContent %}{{ include('@MauticNotification/MobileNotification/_android_settings.html.twig', {'form': form.mobileSettings}) }}{% endset %}
+                      {% set notificationTabs = notificationTabs|merge([{'id': 'android-notification-container', 'label': 'mautic.notification.tab.android', 'content': androidContent, 'className': 'p-16'}]) %}
+                  {% endif %}
+                  {{ include('@MauticCore/Components/tabs.html.twig', {'tabs': notificationTabs, 'variant': 'contained'}) }}
+
+              </div>
+          </div>
+      </div>
+      <div class="col-md-3 height-auto border-start">
+          <div class="pe-24 ps-24 pt-16 pb-16">
+              {{ form_row(form.category) }}
+              {{ form_row(form.language) }}
+              {{ form_row(form.translationParentSelector) }}
+              <hr />
+              {% include '@MauticCore/FormTheme/Fields/_utm_tags_fields.html.twig' %}
+              <div class="hide">
+                  {{ form_row(form.isPublished) }}
+                  {{ form_row(form.publishUp) }}
+                  {{ form_row(form.publishDown) }}
+                  {{ form_rest(form) }}
+              </div>
+          </div>
+      </div>
+  </div>
+  {{ form_end(form) }}
+{% endblock %}

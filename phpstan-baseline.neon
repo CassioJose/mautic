@@ -1,0 +1,31 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Do not fetch the "Mautic\\CoreBundle\\Entity\\FormEntity" repository by entity constant\. Inject the repository as a typed dependency instead, to make the dependency and its type explicit\.$#'
+			identifier: mautic.noGetRepository
+			count: 1
+			path: app/bundles/CoreBundle/Model/AbstractCommonModel.php
+
+		-
+			message: '#^Property Mautic\\LeadBundle\\Entity\\LeadField\:\:\$isUniqueIdentifier is never read, only written\.$#'
+			identifier: property.onlyWritten
+			count: 1
+			path: app/bundles/LeadBundle/Entity/LeadField.php
+
+		-
+			message: '#^Method Mautic\\SmsBundle\\Sms\\TransportInterface\:\:sendSms\(\) invoked with 3 parameters, 2 required\.$#'
+			identifier: arguments.count
+			count: 1
+			path: app/bundles/SmsBundle/Sms/TransportChain.php
+
+		-
+			message: '#^Property Mautic\\WebhookBundle\\Entity\\Webhook\:\:\$triggers is never read, only written\.$#'
+			identifier: property.onlyWritten
+			count: 1
+			path: app/bundles/WebhookBundle/Entity/Webhook.php
+
+		-
+			message: '#^Parameter \#1 \$id of method Mautic\\PluginBundle\\Model\\IntegrationEntityModel\:\:getEntityByIdAndSetSyncDate\(\) expects int, string given\.$#'
+			identifier: argument.type
+			count: 1
+			path: plugins/MauticCrmBundle/Integration/SalesforceIntegration.php

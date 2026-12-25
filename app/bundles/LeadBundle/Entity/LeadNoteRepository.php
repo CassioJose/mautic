@@ -1,0 +1,158 @@
+<?php
+
+namespace Mautic\LeadBundle\Entity;
+
+use Doctrine\ORM\NonUniqueResultException;
+use Doctrine\ORM\NoResultException;
+use Doctrine\ORM\QueryBuilder;
+use Mautic\CoreBundle\Entity\CommonRepository;
+
+/**
+ * @extends CommonRepository<LeadNote>
+ */
+final class LeadNoteRepository extends CommonRepository
+{
+    public function getEntities(array $args = []): iterable
+    {
+        $q = $this
+            ->createQueryBuilder('n')
+            ->select('n');
+        $args['qb'] = $q;
+
+        return parent::getEntities($args);
+    }
+
+    /**
+     * @param array<int, string>|null $noteTypes
+     *
+     * @throws NoResultException
+     * @throws NonUniqueResultException
+     */
+    public function getNoteCount(int $leadId, ?string $filter = null, ?array $noteTypes = null, ?int $createdBy = null): int
+    {
+        $q = $this
+            ->createQueryBuilder('n');
+        $q->select('count(n.id) as note_count')
+            ->where($q->expr()->eq('IDENTITY(n.lead)', ':lead'))
+            ->setParameter('lead', $leadId);
+
+        if (null !== $createdBy) {
+            $q->andWhere($q->expr()->eq('n.createdBy', ':createdBy'))
+                ->setParameter('createdBy', $createdBy);
+        }
+
+        if (null != $filter) {
+            $q->andWhere(
+                $q->expr()->like('n.text', ':filter')
+            )->setParameter('filter', '%'.$filter.'%');
+        }
+
+        if (null != $noteTypes) {
+            $q->andWhere(
+                $q->expr()->in('n.type', ':noteTypes')
+            )->setParameter('noteTypes', $noteTypes);
+        }
+
+        $results = $q->getQuery()->getArrayResult();
+
+        return (int) $results[0]['note_count'];
+    }
+
+    public function getTableAlias(): string
+    {
+        return 'n';
+    }
+
+    protected function addCatchAllWhereClause(QueryBuilder|\Doctrine\DBAL\Query\QueryBuilder $queryBuilder, \stdClass $filter): array
+    {
+        return $this->addStandardCatchAllWhereClause(
+            $queryBuilder,
+            $filter,
+            [
+                'n.text',
+            ]
+        );
+    }
+
+    protected function addSearchCommandWhereClause(QueryBuilder|\Doctrine\DBAL\Query\QueryBuilder $queryBuilder, \stdClass $filter): array
+    {
+        $command                 = $filter->command;
+        $string                  = $filter->string;
+        $unique                  = $this->generateRandomParameterName();
+        $returnParameter         = false; // returning a parameter that is not used will lead to a Doctrine error
+        [$expr, $parameters]     = parent::addSearchCommandWhereClause($queryBuilder, $filter);
+
+        switch ($command) {
+            case $this->translator->trans('mautic.lead.note.searchcommand.type'):
+            case $this->translator->trans('mautic.lead.note.searchcommand.type', [], null, 'en_US'):
+                switch ($string) {
+                    case $this->translator->trans('mautic.lead.note.searchcommand.general'):
+                    case $this->translator->trans('mautic.lead.note.searchcommand.general', [], null, 'en_US'):
+                        $filter->string  = 'general';
+                        $returnParameter = true;
+                        break;
+                    case $this->translator->trans('mautic.lead.note.searchcommand.call'):
+                    case $this->translator->trans('mautic.lead.note.searchcommand.call', [], null, 'en_US'):
+                        $filter->string  = 'call';
+                        $returnParameter = true;
+                        break;
+                    case $this->translator->trans('mautic.lead.note.searchcommand.email'):
+                    case $this->translator->trans('mautic.lead.note.searchcommand.email', [], null, 'en_US'):
+                        $filter->string  = 'email';
+                        $returnParameter = true;
+                        break;
+                    case $this->translator->trans('mautic.lead.note.searchcommand.meeting'):
+                    case $this->translator->trans('mautic.lead.note.searchcommand.meeting', [], null, 'en_US'):
+                        $filter->string  = 'meeting';
+                        $returnParameter = true;
+                        break;
+                }
+                $expr           = $queryBuilder->expr()->eq('n.type', ":{$unique}");
+                $filter->strict = true;
+                break;
+        }
+
+        if ($expr && $filter->not) {
+            $expr = $queryBuilder->expr()->not($expr);
+        }
+
+        if ($returnParameter) {
+            $string     = ($filter->strict) ? $filter->string : "%{$filter->string}%";
+            $parameters = ["{$unique}" => $string];
+        }
+
+        return [
+            $expr,
+            $parameters,
+        ];
+    }
+
+    /**
+     * @return array<string, string[]>
+     */
+    public function getSearchCommands(): array
+    {
+        $commands = [
+            'mautic.lead.note.searchcommand.type' => [
+                'mautic.lead.note.searchcommand.general',
+                'mautic.lead.note.searchcommand.call',
+                'mautic.lead.note.searchcommand.email',
+                'mautic.lead.note.searchcommand.meeting',
+            ],
+        ];
+
+        return array_merge($commands, parent::getSearchCommands());
+    }
+
+    /**
+     * Updates lead ID (e.g. after a lead merge).
+     */
+    public function updateLead(int $fromLeadId, int $toLeadId): void
+    {
+        $this->getEntityManager()->getConnection()->createQueryBuilder()
+            ->update(MAUTIC_TABLE_PREFIX.'lead_notes')
+            ->set('lead_id', (string) $toLeadId)
+            ->where('lead_id = '.$fromLeadId)
+            ->executeStatement();
+    }
+}

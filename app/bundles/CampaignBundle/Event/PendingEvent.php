@@ -1,0 +1,248 @@
+<?php
+
+namespace Mautic\CampaignBundle\Event;
+
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\Common\Collections\Collection;
+use Mautic\CampaignBundle\Entity\Event;
+use Mautic\CampaignBundle\Entity\FailedLeadEventLog;
+use Mautic\CampaignBundle\Entity\LeadEventLog;
+use Mautic\CampaignBundle\EventCollector\Accessor\Event\AbstractEventAccessor;
+
+final class PendingEvent extends AbstractLogCollectionEvent
+{
+    use ContextTrait;
+
+    private readonly ArrayCollection $failures;
+
+    private readonly ArrayCollection $successful;
+
+    private ?string $channel = null;
+
+    /**
+     * @var int|null
+     */
+    private $channelId;
+
+    private readonly \DateTimeInterface $now;
+
+    /**
+     * @throws \Exception
+     * @param Collection<int, LeadEventLog> $logs
+     */
+    public function __construct(AbstractEventAccessor $config, Event $event, Collection $logs)
+    {
+        $this->failures   = new ArrayCollection();
+        $this->successful = new ArrayCollection();
+        $this->now        = new \DateTime();
+
+        parent::__construct($config, $event, $logs);
+    }
+
+    /**
+     * @return Collection<int, LeadEventLog>
+     */
+    public function getPending(): Collection
+    {
+        return $this->logs;
+    }
+
+    public function fail(LeadEventLog $log, string $reason, ?\DateInterval $rescheduleInterval = null): void
+    {
+        if (!$failedLog = $log->getFailedLog()) {
+            $failedLog = new FailedLeadEventLog();
+        }
+
+        $log->setRescheduleInterval($rescheduleInterval);
+
+        $failedLog->setLog($log)
+            ->setDateAdded(new \DateTime())
+            ->setReason($reason);
+
+        // Used by the UI
+        $metadata = $log->getMetadata();
+        $metadata = array_merge(
+            $metadata,
+            [
+                'failed' => 1,
+                'reason' => $reason,
+            ]
+        );
+        $log->setMetadata($metadata);
+
+        $this->logChannel($log);
+
+        $this->failures->set($log->getId(), $log);
+    }
+
+    public function failAll(string $reason): void
+    {
+        foreach ($this->logs as $log) {
+            $this->fail($log, $reason);
+        }
+    }
+
+    /**
+     * Fail all that have not passed yet.
+     */
+    public function failRemaining(string $reason): void
+    {
+        foreach ($this->logs as $log) {
+            if (!$this->successful->contains($log)) {
+                $this->fail($log, $reason);
+            }
+        }
+    }
+
+    /**
+     * Fail all that have not passed or failed yet.
+     */
+    public function failRemainingPending(string $reason): void
+    {
+        foreach ($this->logs as $log) {
+            if (!$this->failures->contains($log) && !$this->successful->contains($log)) {
+                $this->fail($log, $reason);
+            }
+        }
+    }
+
+    /**
+     * @param LeadEventLog[]|ArrayCollection $logs
+     */
+    public function failLogs(ArrayCollection $logs, string $reason): void
+    {
+        foreach ($logs as $log) {
+            $this->fail($log, $reason);
+        }
+    }
+
+    public function pass(LeadEventLog $log): void
+    {
+        $metadata = $log->getMetadata();
+        unset($metadata['errors']);
+        if (isset($metadata['failed'])) {
+            unset($metadata['failed'], $metadata['reason']);
+        }
+        $log->setMetadata($metadata);
+
+        $this->passLog($log);
+    }
+
+    /**
+     * @param string $error
+     */
+    public function passWithError(LeadEventLog $log, $error): void
+    {
+        $log->appendToMetadata(
+            [
+                'failed' => 1,
+                'reason' => $error,
+            ]
+        );
+
+        $this->passLog($log);
+    }
+
+    /**
+     * @param string $error
+     */
+    public function passAllWithError($error): void
+    {
+        /** @var LeadEventLog $log */
+        foreach ($this->logs as $log) {
+            $this->passWithError($log, $error);
+        }
+    }
+
+    /**
+     * Pass all remainging logs that have not failed failed nor suceeded yet.
+     */
+    public function passRemainingWithError(string $error): void
+    {
+        foreach ($this->logs as $log) {
+            if (!$this->failures->contains($log) && !$this->successful->contains($log)) {
+                $this->passWithError($log, $error);
+            }
+        }
+    }
+
+    /**
+     * Pass all pending.
+     */
+    public function passAll(): void
+    {
+        /** @var LeadEventLog $log */
+        foreach ($this->logs as $log) {
+            $this->pass($log);
+        }
+    }
+
+    /**
+     * @param LeadEventLog[]|ArrayCollection $logs
+     */
+    public function passLogs(ArrayCollection $logs): void
+    {
+        foreach ($logs as $log) {
+            $this->pass($log);
+        }
+    }
+
+    /**
+     * Pass all that have not failed yet.
+     */
+    public function passRemaining(): void
+    {
+        foreach ($this->logs as $log) {
+            if (!$this->failures->contains($log)) {
+                $this->pass($log);
+            }
+        }
+    }
+
+    /**
+     * @return Collection<int, LeadEventLog>
+     */
+    public function getFailures(): Collection
+    {
+        return $this->failures;
+    }
+
+    /**
+     * @return Collection<int, LeadEventLog>
+     */
+    public function getSuccessful(): Collection
+    {
+        return $this->successful;
+    }
+
+    /**
+     * @param int|null $channelId
+     */
+    public function setChannel(string $channel, $channelId = null): void
+    {
+        $this->channel   = $channel;
+        $this->channelId = $channelId;
+    }
+
+    private function passLog(LeadEventLog $log): void
+    {
+        if ($failedLog = $log->getFailedLog()) {
+            // Delete existing entries
+            $failedLog->setLog();
+            $log->setFailedLog();
+        }
+        $this->logChannel($log);
+        $log->setIsScheduled(false)
+            ->setDateTriggered($this->now);
+
+        $this->successful->set($log->getId(), $log);
+    }
+
+    private function logChannel(LeadEventLog $log): void
+    {
+        if ($this->channel) {
+            $log->setChannel($this->channel);
+            $log->setChannelId($this->channelId);
+        }
+    }
+}

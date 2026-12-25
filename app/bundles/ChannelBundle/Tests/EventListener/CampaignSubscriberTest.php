@@ -1,0 +1,328 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\ChannelBundle\Tests\EventListener;
+
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\Common\Collections\Collection;
+use Mautic\CampaignBundle\Entity\Campaign;
+use Mautic\CampaignBundle\Entity\Event;
+use Mautic\CampaignBundle\Entity\LeadEventLog;
+use Mautic\CampaignBundle\Event\PendingEvent;
+use Mautic\CampaignBundle\EventCollector\Accessor\Event\ActionAccessor;
+use Mautic\CampaignBundle\EventCollector\EventCollector;
+use Mautic\CampaignBundle\Executioner\Dispatcher\ActionDispatcher;
+use Mautic\CampaignBundle\Executioner\Scheduler\EventScheduler;
+use Mautic\ChannelBundle\ChannelEvents;
+use Mautic\ChannelBundle\EventListener\CampaignSubscriber;
+use Mautic\ChannelBundle\Form\Type\MessageSendType;
+use Mautic\ChannelBundle\Model\MessageModel;
+use Mautic\CoreBundle\Test\AttributeEventListenerRegistrar;
+use Mautic\CoreBundle\Test\ReflectionHelper;
+use Mautic\CoreBundle\Translation\Translator;
+use Mautic\EmailBundle\EmailEvents;
+use Mautic\EmailBundle\Form\Type\EmailListType;
+use Mautic\EmailBundle\Form\Type\EmailSendType;
+use Mautic\LeadBundle\Entity\DoNotContact;
+use Mautic\LeadBundle\Entity\Lead;
+use Mautic\SmsBundle\Entity\Sms;
+use Mautic\SmsBundle\Form\Type\SmsSendType;
+use Mautic\SmsBundle\SmsEvents;
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+
+#[AllowMockObjectsWithoutExpectations]
+final class CampaignSubscriberTest extends TestCase
+{
+    private EventDispatcher $dispatcher;
+
+    protected function setUp(): void
+    {
+        $this->dispatcher = new EventDispatcher();
+
+        $messageModel = $this->createMock(MessageModel::class);
+
+        $messageModel->method('getChannels')
+            ->willReturn(
+                [
+                    'email' => [
+                        'campaignAction'             => 'email.send',
+                        'campaignDecisionsSupported' => [
+                            'email.open',
+                            'page.pagehit',
+                            'asset.download',
+                            'form.submit',
+                        ],
+                        'lookupFormType'             => EmailListType::class,
+                    ],
+                    'sms'   => [
+                        'campaignAction'             => 'sms.send_text_sms',
+                        'campaignDecisionsSupported' => [
+                            'page.pagehit',
+                            'asset.download',
+                            'form.submit',
+                        ],
+                        'lookupFormType'             => 'sms_list',
+                        'repository'                 => Sms::class,
+                    ],
+                ]
+            );
+
+        $messageModel->method('getMessageChannels')
+            ->willReturn(
+                [
+                    'email' => [
+                        'id'         => 2,
+                        'channel'    => 'email',
+                        'channel_id' => 2,
+                        'properties' => [],
+                    ],
+                    'sms'   => [
+                        'id'         => 1,
+                        'channel'    => 'sms',
+                        'channel_id' => 1,
+                        'properties' => [],
+                    ],
+                ]
+            );
+
+        $eventDispatcher = new ActionDispatcher(
+            $this->dispatcher,
+            new NullLogger(),
+            $this->createStub(EventScheduler::class)
+        );
+
+        $eventCollector = $this->createMock(EventCollector::class);
+
+        $eventCollector->method('getEventConfig')
+            ->willReturnCallback(
+                function (Event $event) {
+                    switch ($event->getType()) {
+                        case 'email.send':
+                            return new ActionAccessor(
+                                [
+                                    'label'                => 'mautic.email.campaign.event.send',
+                                    'description'          => 'mautic.email.campaign.event.send_descr',
+                                    'batchEventName'       => EmailEvents::ON_CAMPAIGN_BATCH_ACTION,
+                                    'formType'             => EmailSendType::class,
+                                    'formTypeOptions'      => ['update_select' => 'campaignevent_properties_email', 'with_email_types' => true],
+                                    'formTheme'            => 'MauticEmailBundle:FormTheme\EmailSendList',
+                                    'channel'              => 'email',
+                                    'channelIdField'       => 'email',
+                                ]
+                            );
+
+                        case 'sms.send_text_sms':
+                            return new ActionAccessor(
+                                [
+                                    'label'            => 'mautic.campaign.sms.send_text_sms',
+                                    'description'      => 'mautic.campaign.sms.send_text_sms.tooltip',
+                                    'batchEventName'   => SmsEvents::ON_CAMPAIGN_TRIGGER_BATCH_ACTION,
+                                    'formType'         => SmsSendType::class,
+                                    'formTypeOptions'  => ['update_select' => 'campaignevent_properties_sms'],
+                                    'formTheme'        => 'MauticSmsBundle:FormTheme\SmsSendList',
+                                    'timelineTemplate' => '@MauticSms/SubscribedEvents/Timeline/index.html.twig',
+                                    'channel'          => 'sms',
+                                    'channelIdField'   => 'sms',
+                                ]
+                            );
+                    }
+                }
+            );
+
+        $campaignSubscriber = new CampaignSubscriber(
+            $messageModel,
+            $eventDispatcher,
+            $eventCollector,
+            new NullLogger(),
+            $this->createStub(Translator::class)
+        );
+
+        AttributeEventListenerRegistrar::register($this->dispatcher, $campaignSubscriber);
+        $this->dispatcher->addListener(EmailEvents::ON_CAMPAIGN_BATCH_ACTION, $this->sendMarketingMessageEmail(...));
+        $this->dispatcher->addListener(SmsEvents::ON_CAMPAIGN_TRIGGER_BATCH_ACTION, $this->sendMarketingMessageSms(...));
+    }
+
+    public function testCorrectChannelIsUsed(): void
+    {
+        $event  = $this->getEvent();
+        $config = new ActionAccessor(
+            [
+                'label'                  => 'mautic.channel.message.send.marketing.message',
+                'description'            => 'mautic.channel.message.send.marketing.message.descr',
+                'batchEventName'         => ChannelEvents::ON_CAMPAIGN_BATCH_ACTION,
+                'formType'               => MessageSendType::class,
+                'formTheme'              => 'MauticChannelBundle:FormTheme\MessageSend',
+                'channel'                => 'channel.message',
+                'channelIdField'         => 'marketingMessage',
+                'connectionRestrictions' => [
+                    'target' => [
+                        'decision' => [
+                            'email.open',
+                            'page.pagehit',
+                            'asset.download',
+                            'form.submit',
+                        ],
+                    ],
+                ],
+                'timelineTemplate'       => '@MauticChannel/SubscribedEvents/Timeline/index.html.twig',
+                'timelineTemplateVars'   => [
+                    'messageSettings' => [],
+                ],
+            ]
+        );
+        $logs   = $this->getLogs();
+
+        $pendingEvent = new PendingEvent($config, $event, $logs);
+
+        $this->dispatcher->dispatch($pendingEvent, ChannelEvents::ON_CAMPAIGN_BATCH_ACTION);
+
+        $this->assertCount(0, $pendingEvent->getFailures());
+
+        $successful = $pendingEvent->getSuccessful();
+
+        // SMS should be noted as DNC
+        $this->assertNotEmpty($successful->get(2)->getMetadata()['sms']['dnc']);
+
+        // Nothing recorded for success
+        $this->assertEmpty($successful->get(1)->getMetadata());
+    }
+
+    public function sendMarketingMessageEmail(PendingEvent $event): void
+    {
+        $contacts = $event->getContacts();
+        $logs     = $event->getPending();
+        $this->assertCount(1, $logs);
+
+        if (1 === $contacts->first()->getId()) {
+            // Processing priority 1 for contact 1, let's fail this one so that SMS is used
+            $event->fail($logs->first(), 'just because');
+
+            return;
+        }
+
+        if (2 === $contacts->first()->getId()) {
+            // Processing priority 1 for contact 2 so let's pass it
+            $event->pass($logs->first());
+
+            return;
+        }
+    }
+
+    public function sendMarketingMessageSms(PendingEvent $event): void
+    {
+        foreach ($event->getPending() as $log) {
+            if (1 === $log->getLead()->getId()) {
+                $event->pass($log);
+
+                continue;
+            }
+
+            if (2 === $log->getLead()->getId()) {
+                $this->fail('Lead ID 2 is unsubscribed from SMS so this shouldn not have happened.');
+            }
+        }
+    }
+
+    private function getEvent(): MockObject&Event
+    {
+        $event = $this->getMockBuilder(Event::class)
+            ->onlyMethods(['getId'])
+            ->getMock();
+        $event->method('getId')
+            ->willReturn(1);
+        $event->setEventType(Event::TYPE_ACTION);
+        $event->setType('message.send');
+        $event->setChannel('channel.message');
+        $event->setChannelId('1');
+        $event->setProperties(
+            [
+                'canvasSettings'      => [
+                    'droppedX' => '337',
+                    'droppedY' => '155',
+                ],
+                'name'                => '',
+                'triggerMode'         => 'immediate',
+                'triggerDate'         => null,
+                'triggerInterval'     => '1',
+                'triggerIntervalUnit' => 'd',
+                'anchor'              => 'leadsource',
+                'properties'          => [
+                    'marketingMessage' => '1',
+                ],
+                'type'                => 'message.send',
+                'eventType'           => 'action',
+                'anchorEventType'     => 'source',
+                'campaignId'          => '1',
+                '_token'              => 'q7FpcDX7iye6fBuBzsqMvQWKqW75lcD77jSmuNAEDXg',
+                'buttons'             => [
+                    'save' => '',
+                ],
+                'marketingMessage'    => '1',
+            ]
+        );
+        $campaign = new Campaign();
+        ReflectionHelper::setEntityId($campaign, 1);
+
+        $event->setCampaign($campaign);
+
+        return $event;
+    }
+
+    /**
+     * @return Collection<int, LeadEventLog>
+     */
+    private function getLogs(): Collection
+    {
+        $lead = new Lead();
+        $lead->setId(1);
+        $lead->setChannelRules(
+            [
+                'sms' => [
+                    'dnc' => DoNotContact::IS_CONTACTABLE,
+                ],
+                'email' => [
+                    'dnc' => DoNotContact::IS_CONTACTABLE,
+                ],
+            ]
+        );
+
+        $log = $this->getMockBuilder(LeadEventLog::class)
+            ->onlyMethods(['getLead', 'getId'])
+            ->getMock();
+        $log->method('getLead')
+            ->willReturn($lead);
+        $log->method('getId')
+            ->willReturn(1);
+
+        $lead2 = new Lead();
+        $lead2->setId(2);
+        $lead2->setChannelRules(
+            [
+                'email' => [
+                    'dnc' => DoNotContact::IS_CONTACTABLE,
+                ],
+                'sms' => [
+                    'dnc' => DoNotContact::UNSUBSCRIBED,
+                ],
+            ]
+        );
+
+        $log2 = $this->getMockBuilder(LeadEventLog::class)
+            ->onlyMethods(['getLead', 'getId'])
+            ->getMock();
+        $log2->method('getLead')
+            ->willReturn($lead2);
+        $log2->method('getId')
+            ->willReturn(2);
+
+        /** @var Collection<int, LeadEventLog> $logs */
+        $logs = new ArrayCollection([1 => $log, 2 => $log2]);
+
+        return $logs;
+    }
+}

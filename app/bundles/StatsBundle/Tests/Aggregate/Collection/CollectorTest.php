@@ -1,0 +1,44 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\StatsBundle\Tests\Aggregate\Collection;
+
+use Mautic\StatsBundle\Aggregate\Collector;
+use Mautic\StatsBundle\Event\AggregateStatRequestEvent;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+
+final class CollectorTest extends TestCase
+{
+    private EventDispatcher $eventDispatcher;
+
+    protected function setUp(): void
+    {
+        $this->eventDispatcher = new EventDispatcher();
+    }
+
+    public function testEventIsDispatched(): void
+    {
+        $this->eventDispatcher->addListener(
+            AggregateStatRequestEvent::class,
+            function (AggregateStatRequestEvent $event): void {
+                $statCollection = $event->getStatCollection();
+
+                $statCollection->addStat(2018, 12, 7, 1, 100);
+                $statCollection->addStat(2018, 12, 7, 2, 110);
+            }
+        );
+
+        $statCollection = $this->getCollector()->fetchStats('event-name', new \DateTime(), new \DateTime());
+        $stats          = $statCollection->getStats();
+        $year           = $stats->getYear(2018);
+
+        $this->assertSame(210, $year->getSum());
+    }
+
+    private function getCollector(): Collector
+    {
+        return new Collector($this->eventDispatcher);
+    }
+}

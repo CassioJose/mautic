@@ -1,0 +1,55 @@
+<?php
+
+namespace Mautic\PluginBundle\Exception;
+
+use Mautic\LeadBundle\Entity\Lead;
+
+final class ApiErrorException extends \Exception
+{
+    private int|string|null $contactId = null;
+
+    private ?Lead $contact = null;
+
+    private string $shortMessage = '';
+
+    public function __construct(string $message = 'API error', int $code = 0, ?\Exception $previous = null)
+    {
+        parent::__construct($message, $code, $previous);
+    }
+
+    public function getContactId(): int|string|null
+    {
+        return $this->contactId;
+    }
+
+    public function setContactId(int|string|null $contactId): static
+    {
+        $this->contactId = $contactId;
+
+        return $this;
+    }
+
+    public function getContact(): ?Lead
+    {
+        return $this->contact;
+    }
+
+    public function setContact(Lead $contact): static
+    {
+        $this->contact = $contact;
+
+        return $this;
+    }
+
+    public function getShortMessage(): string
+    {
+        return $this->shortMessage;
+    }
+
+    public function setShortMessage(string $shortMessage): self
+    {
+        $this->shortMessage = $shortMessage;
+
+        return $this;
+    }
+}

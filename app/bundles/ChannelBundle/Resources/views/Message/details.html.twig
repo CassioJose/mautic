@@ -1,0 +1,121 @@
+{% extends '@MauticCore/Default/content.html.twig' %}
+
+{% block mauicContent %}message
+{% endblock %}
+
+{% block headerTitle %}
+	{{ item.getName() }}
+{% endblock %}
+
+{% block preHeader %}
+{{- include('@MauticCore/Helper/page_actions.html.twig',
+    {
+        'item'            : item,
+        'templateButtons' : {
+            'close' : securityHasEntityAccess(permissions['channel:messages:viewown'], permissions['channel:messages:viewother'], item.getCreatedBy()),
+        },
+        'routeBase'       : 'message',
+        'targetLabel'     : 'mautic.channel.messages'|trans
+    }
+) -}}
+{{ include('@MauticCore/Components/category.html.twig', {'type': 'inline', 'category': item.category}) }}
+{% endblock %}
+
+{% block actions %}
+    {{- include('@MauticCore/Helper/page_actions.html.twig', {
+        'item': item,
+        'templateButtons': {
+            'edit': securityHasEntityAccess(permissions['channel:messages:editown'], permissions['channel:messages:editother'], item.getCreatedBy()),
+            'clone': permissions['channel:messages:create'],
+            'delete': securityHasEntityAccess(permissions['channel:messages:deleteown'], permissions['channel:messages:deleteother'], item.getCreatedBy()),
+        },
+        'routeBase': 'message'
+    }) -}}
+{% endblock %}
+
+{% block publishStatus %}
+    {{- include('@MauticCore/Helper/publishstatus_badge.html.twig', {'entity' : item}) -}}
+{% endblock %}
+
+{% block content %}
+<!-- start: box layout -->
+    <div class="box-layout">
+        <!-- left section -->
+        <div class="col-md-9 height-auto">
+            <div>
+                <!-- form detail header -->
+                {% include '@MauticCore/Helper/description--expanded.html.twig' with {'description': item.description} %}
+                <!--/ form detail header -->
+                <!-- form detail collapseable -->
+                <div class="collapse pe-16 ps-16" id="focus-details">
+                    <div class="pe-16 ps-16 pb-16">
+                        <div class="panel shadow-none mb-0">
+                            <table class="table table-hover mb-0">
+                                <tbody>
+                                {{- include('@MauticCore/Helper/details.html.twig', {'entity' : item}) -}}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <!--/ form detail collapseable -->
+            </div>
+
+        <!--/ form detail collapseable toggler -->
+            <div>
+                <!-- form detail collapseable toggler -->
+                <div class="hr-expand nm">
+                        <span data-bs-toggle="tooltip" title="{% trans %}mautic.core.details{% endtrans %}">
+                            <a href="javascript:void(0)" class="arrow text-secondary collapsed" data-bs-toggle="collapse" data-bs-target="#focus-details"><span class="caret"></span> {% trans %}mautic.core.details{% endtrans %}</a>
+                        </span>
+                </div>
+                <!-- stats -->
+                <div class="p-16">
+                    <div class="row">
+                        <div class="col-sm-12">
+                            <div class="panel">
+                                <div class="panel-body box-layout">
+                                    <div class="col-md-6 align-middle">
+                                        <h5 class="text-secondary fw-semibold mb-5">
+                                            <div><i class="ri-line-chart-fill float-start"></i>
+                                                <span class="float-start"> {% trans %}mautic.messages.processed.messages{% endtrans %}</span></div>
+                                        </h5>
+                                    </div>
+                                    <div class="col-md-9 align-middle">
+                                        {{- include('@MauticCore/Helper/graph_dateselect.html.twig', {'dateRangeForm' : dateRangeForm, 'class' : 'float-end'}) -}}
+                                    </div>
+                                </div>
+                                <div class="d-flex flex-column pt-0 ps-16 pb-16 pe-16 min-h-256">
+                                    {{- include('@MauticCore/Helper/chart.html.twig', {'chartData' : eventCounts, 'chartType' : 'line', 'chartHeight' : 300}) -}}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <!--/ stats -->
+                {{ customContent('details.stats.graph.below', _context) }}
+
+                {% set messageTabs = [] %}
+                    {% for channel, contacts in messagedLeads %}
+                    {% set messageTabContent %}
+                        {% set message = ('all' is same as(channel)) ? 'mautic.channel.message.all_contacts' : 'mautic.channel.message.channel_contacts' %}
+                        <div class="alert alert-info"><strong>{{ message|trans }}</strong></div>
+                        <div class="message-{{ channel|e('html_attr') }}">
+                            {{ contacts|raw }}
+                        </div>
+                    {% endset %}
+                    {% set messageTabs = messageTabs|merge([{'id': 'contacts-' ~ channel, 'label': ('all' is not same as(channel)) ? channels[channel]['label'] : 'mautic.lead.leads', 'content': messageTabContent, 'className': 'p-16 page-list'}]) %}
+                    {% endfor %}
+                {{ include('@MauticCore/Components/tabs.html.twig', {'tabs': messageTabs, 'variant': 'contained'}) }}
+            </div>
+
+        </div>
+        <!-- right section -->
+        <div class="col-md-3 border-start height-auto">
+            <!-- recent activity -->
+            {{- include('@MauticCore/Helper/recentactivity.html.twig', {'logs' : logs}) -}}
+            {% block rightFormContent %}
+            {% endblock %}
+        </div>
+    </div>
+{% endblock %}

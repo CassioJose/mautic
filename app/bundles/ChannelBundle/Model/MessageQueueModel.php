@@ -1,0 +1,294 @@
+<?php
+
+namespace Mautic\ChannelBundle\Model;
+
+use Mautic\ChannelBundle\Entity\MessageQueue;
+use Mautic\ChannelBundle\Entity\MessageQueueRepository;
+use Mautic\ChannelBundle\Event\MessageQueueBatchProcessEvent;
+use Mautic\ChannelBundle\Event\MessageQueueProcessEvent;
+use Mautic\CoreBundle\Model\FormModel;
+use Mautic\LeadBundle\Entity\FrequencyRuleRepository;
+use Mautic\LeadBundle\Entity\Lead;
+use Mautic\LeadBundle\Entity\LeadRepository;
+use Mautic\LeadBundle\Model\CompanyModel;
+use Mautic\LeadBundle\Model\LeadModel;
+use Symfony\Contracts\Service\Attribute\Required;
+
+/**
+ * @extends FormModel<MessageQueue>
+ */
+final class MessageQueueModel extends FormModel
+{
+    public static function getName(): string
+    {
+        return 'channel.queue';
+    }
+
+    /**
+     * @var string A default message reschedule interval
+     */
+    public const string DEFAULT_RESCHEDULE_INTERVAL = 'PT15M';
+
+    private MessageQueueRepository $messageQueueRepository;
+
+    private FrequencyRuleRepository $frequencyRuleRepository;
+
+    private LeadRepository $leadRepository;
+
+    #[Required]
+    public function autowireMessageQueueModel(
+        LeadModel $leadModel,
+        CompanyModel $companyModel,
+        MessageQueueRepository $messageQueueRepository,
+        FrequencyRuleRepository $frequencyRuleRepository,
+        LeadRepository $leadRepository,
+    ): void {
+        $this->messageQueueRepository  = $messageQueueRepository;
+        $this->frequencyRuleRepository = $frequencyRuleRepository;
+        $this->leadRepository = $leadRepository;
+    }
+
+    public function getRepository(): MessageQueueRepository
+    {
+        return $this->messageQueueRepository;
+    }
+
+    public function processFrequencyRules(
+        array &$leads,
+        string $channel,
+        int|string $channelId,
+        int|string|null $campaignEventId = null,
+        int $attempts = 3,
+        int $priority = MessageQueue::PRIORITY_NORMAL,
+        ?array $messageQueue = null,
+        string $statTableName = 'email_stats',
+        string $statContactColumn = 'lead_id',
+        string $statSentColumn = 'date_sent',
+    ): array {
+        $leadIds = array_keys($leads);
+        $leadIds = array_combine($leadIds, $leadIds);
+
+        $defaultFrequencyNumber = $this->coreParametersHelper->get($channel.'_frequency_number');
+        $defaultFrequencyTime   = $this->coreParametersHelper->get($channel.'_frequency_time');
+
+        $dontSendTo = $this->frequencyRuleRepository->getAppliedFrequencyRules(
+            $channel,
+            $leadIds,
+            $defaultFrequencyNumber,
+            $defaultFrequencyTime,
+            $statTableName,
+            $statContactColumn,
+            $statSentColumn
+        );
+
+        $queuedContacts = [];
+        foreach ($dontSendTo as $frequencyRuleMet) {
+            // We only deal with date intervals here (no time intervals) so it's safe to use 'P'
+            $scheduleInterval = new \DateInterval('P1'.substr($frequencyRuleMet['frequency_time'], 0, 1));
+            if ($messageQueue && isset($messageQueue[$frequencyRuleMet['lead_id']])) {
+                $this->reschedule($messageQueue[$frequencyRuleMet['lead_id']], $scheduleInterval);
+            } else {
+                // Queue this message to be processed by frequency and priority
+                $this->queue(
+                    [$leads[$frequencyRuleMet['lead_id']]],
+                    $channel,
+                    $channelId,
+                    $scheduleInterval,
+                    $attempts,
+                    $priority,
+                    $campaignEventId
+                );
+            }
+            $queuedContacts[$frequencyRuleMet['lead_id']] = $frequencyRuleMet['lead_id'];
+            unset($leads[$frequencyRuleMet['lead_id']]);
+        }
+
+        return $queuedContacts;
+    }
+
+    /**
+     * Adds messages to the queue.
+     *
+     * @param string   $channel
+     * @param int      $channelId
+     * @param int|null $campaignEventId
+     */
+    public function queue(
+        array $leads,
+        $channel,
+        $channelId,
+        \DateInterval $scheduledInterval,
+        int $maxAttempts = 1,
+        int $priority = 1,
+        $campaignEventId = null,
+        array $options = [],
+    ): bool {
+        $messageQueues = [];
+
+        $scheduledDate = new \DateTime()->add($scheduledInterval);
+
+        /** @var Lead|array<string, mixed> $lead */
+        foreach ($leads as $lead) {
+            $leadId = (is_array($lead)) ? $lead['id'] : $lead->getId();
+            if ($this->messageQueueRepository->findMessage($channel, $channelId, $leadId) instanceof MessageQueue) {
+                continue;
+            }
+
+            $messageQueue = new MessageQueue();
+            if ($campaignEventId) {
+                $messageQueue->setEvent($this->em->getReference(\Mautic\CampaignBundle\Entity\Event::class, $campaignEventId));
+            }
+            $messageQueue->setChannel($channel);
+            $messageQueue->setChannelId($channelId);
+            $messageQueue->setDatePublished(new \DateTime());
+            $messageQueue->setMaxAttempts($maxAttempts);
+            $messageQueue->setLead(
+                ($lead instanceof Lead) ? $lead : $this->em->getReference(Lead::class, $leadId)
+            );
+            $messageQueue->setPriority($priority);
+            $messageQueue->setScheduledDate($scheduledDate);
+            $messageQueue->setOptions($options);
+
+            $messageQueues[] = $messageQueue;
+        }
+
+        if ([] !== $messageQueues) {
+            $this->saveEntities($messageQueues);
+            $this->messageQueueRepository->detachEntities($messageQueues);
+        }
+
+        return true;
+    }
+
+    public function sendMessages(?string $channel = null, int|string|null $channelId = null, int $limit = 50): int
+    {
+        // Note when the process started for batch purposes
+        $processStarted = new \DateTime();
+        $counter        = 0;
+
+        foreach ($this->messageQueueRepository->getQueuedMessages($limit, $processStarted, $channel, $channelId) as $queue) {
+            $counter += $this->processMessageQueue($queue);
+            $event   = $queue->getEvent();
+
+            if ($event) {
+                $this->em->detach($event);
+            }
+            $this->em->detach($queue);
+        }
+
+        return $counter;
+    }
+
+    /**
+     * @param array<int, MessageQueue>|MessageQueue $queue
+     */
+    public function processMessageQueue(array|MessageQueue $queue): int
+    {
+        if (!is_array($queue)) {
+            $queue = [$queue->getId() => $queue];
+        }
+
+        $counter   = 0;
+        $contacts  = [];
+        $byChannel = [];
+
+        // Lead entities will not have profile fields populated due to the custom field use - therefore to optimize resources,
+        // get a list of leads to fetch details all at once along with company details for dynamic email content, etc
+        /** @var MessageQueue $message */
+        foreach ($queue as $message) {
+            if ($message->getLead()) {
+                $contacts[$message->getId()] = $message->getLead()->getId();
+            }
+        }
+        if ([] !== $contacts) {
+            $contactData = $this->leadRepository->getContacts($contacts);
+            foreach ($contacts as $messageId => $contactId) {
+                $queue[$messageId]->getLead()->setFields($contactData[$contactId]);
+            }
+        }
+        // Group queue by channel and channel ID - this make it possible for processing listeners to batch process such as
+        // sending emails in batches to 3rd party transactional services via HTTP APIs
+        foreach ($queue as $key => $message) {
+            if (MessageQueue::STATUS_SENT == $message->getStatus()) {
+                unset($queue[$key]);
+                continue;
+            }
+
+            $messageChannel   = $message->getChannel() ?? '';
+            $messageChannelId = $message->getChannelId();
+            if (!$messageChannelId) {
+                $messageChannelId = 0;
+            }
+
+            $byChannel[$messageChannel] ??= [];
+            $byChannel[$messageChannel][$messageChannelId] ??= [];
+
+            $byChannel[$messageChannel][$messageChannelId][] = $message;
+        }
+
+        // First try to batch process each channel
+        foreach ($byChannel as $messageChannel => $channelMessages) {
+            foreach ($channelMessages as $messageChannelId => $messages) {
+                $this->dispatcher->dispatch(new MessageQueueBatchProcessEvent($messages, $messageChannel, $messageChannelId));
+            }
+        }
+        unset($byChannel);
+
+        // Now check to see if the message was processed by the listener and if not
+        // send it through a single process event listener
+        foreach ($queue as $message) {
+            if (!$message->isProcessed()) {
+                $this->dispatcher->dispatch(new MessageQueueProcessEvent($message));
+            }
+
+            if ($message->isSuccess()) {
+                ++$counter;
+                $message->setSuccess();
+                $message->setLastAttempt(new \DateTime());
+                $message->setDateSent(new \DateTime());
+                $message->setStatus(MessageQueue::STATUS_SENT);
+            } elseif ($message->isFailed()) {
+                // Failure such as email delivery issue or something so retry in a short time
+                $this->reschedule($message, new \DateInterval(self::DEFAULT_RESCHEDULE_INTERVAL));
+            } // otherwise assume the listener did something such as rescheduling the message
+        }
+
+        // add listener
+        $this->saveEntities($queue);
+
+        return $counter;
+    }
+
+    public function reschedule(?MessageQueue $message, \DateInterval $rescheduleInterval, int|string|null $leadId = null, ?string $channel = null, int|string|null $channelId = null, bool $persist = false): void
+    {
+        if (!$message instanceof MessageQueue && $leadId && $channel && $channelId) {
+            $message = $this->messageQueueRepository->findMessage($channel, $channelId, $leadId);
+            $persist = true;
+        }
+
+        if (!$message) {
+            return;
+        }
+
+        /** @var MessageQueue $message */
+        $message->setAttempts($message->getAttempts() + 1);
+        $message->setLastAttempt(new \DateTime());
+        $rescheduleTo = clone $message->getScheduledDate();
+
+        $rescheduleTo->add($rescheduleInterval);
+        $message->setScheduledDate($rescheduleTo);
+        $message->setStatus(MessageQueue::STATUS_RESCHEDULED);
+
+        if ($persist) {
+            $this->saveEntity($message);
+        }
+
+        // Mark as processed for listeners
+        $message->setProcessed();
+    }
+
+    public function getQueuedChannelCount(string $channel, ?array $channelIds = []): int
+    {
+        return $this->messageQueueRepository->getQueuedChannelCount($channel, $channelIds);
+    }
+}

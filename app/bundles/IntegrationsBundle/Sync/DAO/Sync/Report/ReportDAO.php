@@ -1,0 +1,134 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\IntegrationsBundle\Sync\DAO\Sync\Report;
+
+use Mautic\IntegrationsBundle\Sync\DAO\Mapping\RemappedObjectDAO;
+use Mautic\IntegrationsBundle\Sync\DAO\Sync\InformationChangeRequestDAO;
+use Mautic\IntegrationsBundle\Sync\DAO\Sync\RelationsDAO;
+use Mautic\IntegrationsBundle\Sync\Exception\FieldNotFoundException;
+use Mautic\IntegrationsBundle\Sync\Exception\ObjectNotFoundException;
+
+final class ReportDAO
+{
+    private array $objects = [];
+
+    /**
+     * @var RemappedObjectDAO[]
+     */
+    private array $remappedObjects = [];
+
+    private readonly RelationsDAO $relationsDAO;
+
+    public function __construct(
+        private readonly string $integration,
+    ) {
+        $this->relationsDAO    = new RelationsDAO();
+    }
+
+    public function getIntegration(): string
+    {
+        return $this->integration;
+    }
+
+    public function addObject(ObjectDAO $objectDAO): static
+    {
+        $this->objects[$objectDAO->getObject()] ??= [];
+
+        $this->objects[$objectDAO->getObject()][$objectDAO->getObjectId()] = $objectDAO;
+
+        return $this;
+    }
+
+    /**
+     * @param string $oldObjectName
+     * @param string $newObjectName
+     */
+    public function remapObject($oldObjectName, int|string $oldObjectId, $newObjectName, int|string|null $newObjectId = null): void
+    {
+        $newObjectId ??= $oldObjectId;
+
+        $this->remappedObjects[$oldObjectId] = new RemappedObjectDAO($this->integration, $oldObjectName, $oldObjectId, $newObjectName, $newObjectId);
+    }
+
+    /**
+     * @throws ObjectNotFoundException
+     * @throws FieldNotFoundException
+     */
+    public function getInformationChangeRequest(string $objectName, int|string|null $objectId, string $fieldName): InformationChangeRequestDAO
+    {
+        if (empty($this->objects[$objectName][$objectId])) {
+            throw new ObjectNotFoundException($objectName.':'.$objectId);
+        }
+
+        /** @var ObjectDAO $reportObject */
+        $reportObject             = $this->objects[$objectName][$objectId];
+        $reportField              = $reportObject->getField($fieldName);
+        $informationChangeRequest = new InformationChangeRequestDAO(
+            $this->integration,
+            $objectName,
+            $objectId,
+            $fieldName,
+            $reportField->getValue()
+        );
+
+        $informationChangeRequest->setPossibleChangeDateTime($reportObject->getChangeDateTime())
+            ->setCertainChangeDateTime($reportField->getChangeDateTime());
+
+        return $informationChangeRequest;
+    }
+
+    /**
+     * @return ObjectDAO[]
+     */
+    public function getObjects(?string $objectName): array
+    {
+        $returnedObjects = [];
+        if (null === $objectName) {
+            foreach ($this->objects as $objects) {
+                foreach ($objects as $object) {
+                    $returnedObjects[] = $object;
+                }
+            }
+
+            return $returnedObjects;
+        }
+
+        return $this->objects[$objectName] ?? [];
+    }
+
+    /**
+     * @return RemappedObjectDAO[]
+     */
+    public function getRemappedObjects(): array
+    {
+        return $this->remappedObjects;
+    }
+
+    /**
+     * @param int|string $objectId
+     */
+    public function getObject(string $objectName, $objectId): ?ObjectDAO
+    {
+        if (!isset($this->objects[$objectName])) {
+            return null;
+        }
+
+        if (!isset($this->objects[$objectName][$objectId])) {
+            return null;
+        }
+
+        return $this->objects[$objectName][$objectId];
+    }
+
+    public function shouldSync(): bool
+    {
+        return [] !== $this->objects;
+    }
+
+    public function getRelations(): RelationsDAO
+    {
+        return $this->relationsDAO;
+    }
+}

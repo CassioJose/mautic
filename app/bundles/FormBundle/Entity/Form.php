@@ -1,0 +1,810 @@
+<?php
+
+namespace Mautic\FormBundle\Entity;
+
+use ApiPlatform\Metadata\ApiResource;
+use ApiPlatform\Metadata\Delete;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\GetCollection;
+use ApiPlatform\Metadata\Patch;
+use ApiPlatform\Metadata\Post;
+use ApiPlatform\Metadata\Put;
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\Common\Collections\Collection;
+use Doctrine\DBAL\Types\Types;
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\ApiBundle\Serializer\Driver\ApiMetadataDriver;
+use Mautic\CategoryBundle\Entity\Category;
+use Mautic\CoreBundle\Entity\FormEntity;
+use Mautic\CoreBundle\Entity\IdentifierInterface;
+use Mautic\CoreBundle\Entity\UuidInterface;
+use Mautic\CoreBundle\Entity\UuidTrait;
+use Mautic\CoreBundle\Helper\InputHelper;
+use Mautic\FormBundle\Validator\Constraint\IsPostActionRedirectUrl;
+use Mautic\ProjectBundle\Entity\ProjectTrait;
+use Symfony\Component\Serializer\Attribute\Groups;
+use Symfony\Component\Validator\Constraints as Assert;
+
+#[ORM\Entity(repositoryClass: FormRepository::class)]
+#[ORM\Table(name: 'forms')]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+#[ApiResource(
+    operations: [
+        new GetCollection(security: "is_granted('form:forms:viewown')"),
+        new Post(security: "is_granted('form:forms:create')"),
+        new Get(security: "is_granted('form:forms:viewown', object)"),
+        new Put(security: "is_granted('form:forms:editown', object)"),
+        new Patch(security: "is_granted('form:forms:editother', object)"),
+        new Delete(security: "is_granted('form:forms:deleteown', object)"),
+    ],
+    normalizationContext: [
+        'groups'                  => ['form:read'],
+        'swagger_definition_name' => 'Read',
+        'api_included'            => ['category', 'fields', 'actions'],
+    ],
+    denormalizationContext: [
+        'groups'                  => ['form:write'],
+        'swagger_definition_name' => 'Write',
+    ]
+)]
+#[ORM\AssociationOverrides([new ORM\AssociationOverride(
+    name: 'projects',
+    joinColumns: [new ORM\JoinColumn(name: 'form_id', referencedColumnName: 'id', nullable: false, onDelete: 'CASCADE')],
+    inverseJoinColumns: [new ORM\JoinColumn(name: 'project_id', referencedColumnName: 'id', nullable: false, onDelete: 'CASCADE')],
+    joinTable: new ORM\JoinTable(name: 'form_projects_xref'),
+)])]
+class Form extends FormEntity implements UuidInterface, IdentifierInterface
+{
+    use UuidTrait;
+
+    use ProjectTrait;
+
+    public const string ENTITY_NAME = 'forms';
+
+    public const string TABLE_NAME  = 'forms';
+
+    /**
+     * @var int|null
+     */
+    #[Groups(['form:read', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Id]
+    #[ORM\Column(type: 'integer', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'lang', type: 'string', length: 191, nullable: true)]
+    private ?string $language = null;
+
+    /**
+     * @var string
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[Assert\NotBlank(message: 'mautic.core.name.required', groups: ['form'])]
+    #[ORM\Column(type: 'string', length: 191)]
+    private $name;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'form_attr', type: 'string', length: 191, nullable: true)]
+    private $formAttributes;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(type: 'text', nullable: true)]
+    private $description;
+
+    /**
+     * @var string
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(type: 'string', length: 191)]
+    private $alias;
+
+    #[Groups(['form:read', 'form:write', 'campaign:read', 'email:read'])]
+    #[ORM\ManyToOne(targetEntity: Category::class, cascade: ['detach'])]
+    #[ORM\JoinColumn(name: 'category_id', onDelete: 'SET NULL')]
+    private ?Category $category = null;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['form:read', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'cached_html', type: 'text', nullable: true)]
+    private $cachedHtml;
+
+    /**
+     * @var string
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'post_action', type: 'string', length: 191)]
+    private $postAction = 'message';
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[Assert\NotBlank(message: 'mautic.form.form.postactionproperty_message.notblank', groups: ['messageRequired'])]
+    #[Assert\NotBlank(message: 'mautic.form.form.postactionproperty_redirect.notblank', groups: ['urlRequired'])]
+    #[Assert\NotBlank(message: 'mautic.form.form.postactionproperty_hideform.notblank', groups: ['hideformRequired'])]
+    #[IsPostActionRedirectUrl(groups: ['urlRequired'])]
+    #[ORM\Column(name: 'post_action_property', type: Types::TEXT, nullable: true)]
+    private $postActionProperty;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'publish_up', type: 'datetime', nullable: true)]
+    private $publishUp;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'publish_down', type: 'datetime', nullable: true)]
+    private $publishDown;
+
+    /**
+     * @var ArrayCollection<int, Field>
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\OneToMany(targetEntity: Field::class, mappedBy: 'form', cascade: ['all'], fetch: 'EXTRA_LAZY', indexBy: 'id')]
+    #[ORM\OrderBy(value: ['order' => 'ASC', 'id' => 'ASC'])]
+    private $fields;
+
+    /**
+     * @var ArrayCollection<string, Action>
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\OneToMany(targetEntity: Action::class, mappedBy: 'form', cascade: ['all'], fetch: 'EXTRA_LAZY', indexBy: 'id')]
+    #[ORM\OrderBy(value: ['order' => 'ASC'])]
+    private $actions;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $template;
+
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'in_kiosk_mode', type: 'boolean', nullable: true)]
+    private ?bool $inKioskMode = false;
+
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'render_style', type: 'boolean', nullable: true)]
+    private ?bool $renderStyle = false;
+
+    /**
+     * @var Collection<int, Submission>
+     */
+    #[Groups(['form:read', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\OneToMany(targetEntity: Submission::class, mappedBy: 'form', fetch: 'EXTRA_LAZY')]
+    #[ORM\OrderBy(value: ['dateSubmitted' => 'DESC'])]
+    private Collection $submissions;
+
+    #[Groups(['form:read', 'download:read', 'campaign:read', 'email:read'])]
+    public int $submission_count = 0;
+
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'no_index', type: 'boolean', nullable: true)]
+    private ?bool $noIndex = true;
+
+    /**
+     * @var int|null
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[Assert\GreaterThan(value: 0, message: 'mautic.form.form.progressive_profiling_limit.error', groups: ['progressiveProfilingLimit'])]
+    #[ORM\Column(name: 'progressive_profiling_limit', type: Types::INTEGER, nullable: true)]
+    private $progressiveProfilingLimit;
+
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'submission_limit', type: Types::INTEGER, nullable: true)]
+    private ?int $submissionLimit = null;
+
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'submission_limit_message', type: Types::TEXT, nullable: true)]
+    private ?string $submissionLimitMessage = null;
+
+    #[ORM\Column(name: 'submission_count', type: Types::INTEGER)]
+    private int $submissionCount = 0;
+
+    /**
+     * This var is used to cache the result once gained from the loop.
+     */
+    #[Groups(['form:read', 'form:write', 'download:read', 'campaign:read'])]
+    private ?bool $usesProgressiveProfiling = null;
+
+    public function __clone()
+    {
+        $this->id = null;
+
+        parent::__clone();
+    }
+
+    public function __construct()
+    {
+        $this->fields      = new ArrayCollection();
+        $this->actions     = new ArrayCollection();
+        $this->submissions = new ArrayCollection();
+        $this->initializeProjects();
+    }
+
+    public static function determineValidationGroups(\Symfony\Component\Form\Form $form): array
+    {
+        /** @var self $data */
+        $data   = $form->getData();
+        $groups = ['form'];
+
+        $postAction = $data->getPostAction();
+
+        if ('message' == $postAction) {
+            $groups[] = 'messageRequired';
+        } elseif ('redirect' == $postAction) {
+            $groups[] = 'urlRequired';
+        } elseif ('hideform' == $postAction) {
+            $groups[] = 'hideformRequired';
+        }
+
+        if ('' != $data->getProgressiveProfilingLimit()) {
+            $groups[] = 'progressiveProfilingLimit';
+        }
+
+        return $groups;
+    }
+
+    /**
+     * Prepares the metadata for API usage.
+     */
+    public static function loadApiMetadata(ApiMetadataDriver $metadata): void
+    {
+        $metadata->setGroupPrefix('form')
+            ->addListProperties(
+                [
+                    'id',
+                    'name',
+                    'alias',
+                    'category',
+                ],
+            )
+            ->addProperties(
+                [
+                    'description',
+                    'cachedHtml',
+                    'publishUp',
+                    'publishDown',
+                    'fields',
+                    'actions',
+                    'template',
+                    'inKioskMode',
+                    'renderStyle',
+                    'postAction',
+                    'postActionProperty',
+                    'noIndex',
+                    'formAttributes',
+                    'language',
+                ],
+            )
+            ->build();
+
+        self::addProjectsInLoadApiMetadata($metadata, 'form');
+    }
+
+    protected function isChanged($prop, mixed $val): void
+    {
+        if ('actions' == $prop || 'fields' == $prop) {
+            // changes are already computed so just add them
+            $this->changes[$prop][$val[0] ?? ''] = $val[1];
+        } else {
+            parent::isChanged($prop, $val);
+        }
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getId()
+    {
+        return $this->id;
+    }
+
+    public function setName(?string $name): static
+    {
+        $this->isChanged('name', $name);
+        $this->name = $name;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getName()
+    {
+        return $this->name;
+    }
+
+    public function setDescription(?string $description): static
+    {
+        $this->isChanged('description', $description);
+        $this->description = $description;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getDescription(bool $truncate = false, ?int $length = 45)
+    {
+        if ($truncate) {
+            if (strlen($this->description) > $length) {
+                return substr($this->description, 0, $length).'...';
+            }
+        }
+
+        return $this->description;
+    }
+
+    /**
+     * @param string $cachedHtml
+     */
+    public function setCachedHtml($cachedHtml): static
+    {
+        $this->cachedHtml = $cachedHtml;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getCachedHtml()
+    {
+        return $this->cachedHtml;
+    }
+
+    public function getRenderStyle(): ?bool
+    {
+        return $this->renderStyle;
+    }
+
+    /**
+     * @param string $postAction
+     */
+    public function setPostAction($postAction): static
+    {
+        $this->isChanged('postAction', $postAction);
+        $this->postAction = $postAction;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getPostAction()
+    {
+        return $this->postAction;
+    }
+
+    public function setPostActionProperty(?string $postActionProperty): static
+    {
+        $this->isChanged('postActionProperty', $postActionProperty);
+        $this->postActionProperty = $postActionProperty;
+
+        return $this;
+    }
+
+    public function getPostActionProperty(): ?string
+    {
+        if ('return' === $this->postAction) {
+            return null;
+        }
+
+        return $this->postActionProperty;
+    }
+
+    public function getResultCount(): int
+    {
+        return count($this->submissions);
+    }
+
+    /**
+     * @param \DateTime $publishUp
+     */
+    public function setPublishUp($publishUp): static
+    {
+        $this->isChanged('publishUp', $publishUp);
+        $this->publishUp = $publishUp;
+
+        return $this;
+    }
+
+    /**
+     * @return \DateTimeInterface|null
+     */
+    public function getPublishUp()
+    {
+        return $this->publishUp;
+    }
+
+    /**
+     * @param \DateTime $publishDown
+     */
+    public function setPublishDown($publishDown): static
+    {
+        $this->isChanged('publishDown', $publishDown);
+        $this->publishDown = $publishDown;
+
+        return $this;
+    }
+
+    /**
+     * @return \DateTimeInterface|null
+     */
+    public function getPublishDown()
+    {
+        return $this->publishDown;
+    }
+
+    /**
+     * @param int|string $key
+     */
+    public function addField($key, Field $field): static
+    {
+        if ($changes = $field->getChanges()) {
+            $this->isChanged('fields', [$key, $changes]);
+        }
+        $this->fields[$key] = $field;
+
+        return $this;
+    }
+
+    /**
+     * @param int|string $key
+     */
+    public function removeField($key, Field $field): void
+    {
+        if ($changes = $field->getChanges()) {
+            $this->isChanged('fields', [$key, $changes]);
+        }
+        $this->fields->removeElement($field);
+    }
+
+    /**
+     * @return Collection<int, Field>
+     */
+    public function getFields(): Collection
+    {
+        return $this->fields;
+    }
+
+    public function getFieldAliases(): array
+    {
+        $aliases = [];
+
+        if ($this->fields) {
+            foreach ($this->fields as $field) {
+                $aliases[] = $field->getAlias();
+            }
+        }
+
+        return $aliases;
+    }
+
+    /**
+     * Loops through the form fields and returns an array of fields with mapped data.
+     *
+     * @return array<int, array<string, int|string>>
+     */
+    public function getMappedFieldValues(): array
+    {
+        return array_filter(
+            array_map(
+                fn (Field $field): array => [
+                    'formFieldId'  => $field->getId(),
+                    'mappedObject' => $field->getMappedObject(),
+                    'mappedField'  => $field->getMappedField(),
+                ],
+                $this->fields->getValues(),
+            ),
+            fn (array $elem): bool => isset($elem['mappedObject']) && isset($elem['mappedField']),
+        );
+    }
+
+    /**
+     * Loops trough the form fields and returns a simple array of mapped object keys if any.
+     *
+     * @return string[]
+     */
+    public function getMappedFieldObjects(): array
+    {
+        return array_values(
+            array_filter(
+                array_unique(
+                    $this->fields->map(
+                        fn (Field $field): ?string => $field->getMappedObject(),
+                    )->toArray(),
+                ),
+            ),
+        );
+    }
+
+    public function setAlias(string $alias): static
+    {
+        $this->isChanged('alias', $alias);
+        $this->alias = $alias;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getAlias()
+    {
+        return $this->alias;
+    }
+
+    public function addSubmission(Submission $submissions): static
+    {
+        $this->submissions[] = $submissions;
+
+        return $this;
+    }
+
+    public function removeSubmission(Submission $submissions): void
+    {
+        $this->submissions->removeElement($submissions);
+    }
+
+    /**
+     * @return Collection<int, Submission>
+     */
+    public function getSubmissions(): Collection
+    {
+        return $this->submissions;
+    }
+
+    /**
+     * @param int|string $key
+     */
+    public function addAction($key, Action $action): static
+    {
+        if ($changes = $action->getChanges()) {
+            $this->isChanged('actions', [$key, $changes]);
+        }
+        $this->actions[$key] = $action;
+
+        return $this;
+    }
+
+    public function removeAction(Action $action): void
+    {
+        $this->actions->removeElement($action);
+    }
+
+    /**
+     * Removes all actions.
+     */
+    public function clearActions(): void
+    {
+        $this->actions = new ArrayCollection();
+    }
+
+    /**
+     * @return Collection<string, Action>
+     */
+    public function getActions(): Collection
+    {
+        return $this->actions;
+    }
+
+    public function getCategory(): ?Category
+    {
+        return $this->category;
+    }
+
+    public function setCategory(?Category $category): void
+    {
+        $this->category = $category;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getTemplate()
+    {
+        return $this->template;
+    }
+
+    public function setTemplate(?string $template): void
+    {
+        $this->template = $template;
+    }
+
+    public function getInKioskMode(): ?bool
+    {
+        return $this->inKioskMode;
+    }
+
+    public function setInKioskMode(?bool $inKioskMode): void
+    {
+        $this->inKioskMode = $inKioskMode;
+    }
+
+    public function setRenderStyle(?bool $renderStyle): void
+    {
+        $this->renderStyle = $renderStyle;
+    }
+
+    public function isInKioskMode(): ?bool
+    {
+        return $this->inKioskMode;
+    }
+
+    /**
+     * @param bool|null $noIndex
+     */
+    public function setNoIndex($noIndex): void
+    {
+        $sanitizedNoIndex = null === $noIndex ? null : (bool) $noIndex;
+        $this->isChanged('noIndex', $sanitizedNoIndex);
+        $this->noIndex = $sanitizedNoIndex;
+    }
+
+    public function getNoIndex(): ?bool
+    {
+        return $this->noIndex;
+    }
+
+    /**
+     * @param string $formAttributes
+     */
+    public function setFormAttributes($formAttributes): static
+    {
+        $this->isChanged('formAttributes', $formAttributes);
+        $this->formAttributes = $formAttributes;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getFormAttributes()
+    {
+        return $this->formAttributes;
+    }
+
+    public function setLanguage(?string $language): self
+    {
+        $this->isChanged('language', $language);
+        $this->language = $language;
+
+        return $this;
+    }
+
+    public function getLanguage(): ?string
+    {
+        return $this->language;
+    }
+
+    /**
+     * Generate a form name for HTML attributes.
+     *
+     * @param string[] $allowedCharacters
+     */
+    public function generateFormName(?string $name = null, array $allowedCharacters = []): string
+    {
+        $name = strtolower(
+            InputHelper::alphanum(
+                InputHelper::transliterate(
+                    $name ?? $this->name
+                ),
+                false,
+                null,
+                $allowedCharacters
+            )
+        );
+
+        return (empty($name)) ? 'form-'.$this->id : $name;
+    }
+
+    /**
+     * Check if some Progressive Profiling setting is turned on on any of the form fields.
+     */
+    public function usesProgressiveProfiling(): bool
+    {
+        if (null !== $this->usesProgressiveProfiling) {
+            return $this->usesProgressiveProfiling;
+        }
+
+        // Progressive profiling must be turned off in the kiosk mode
+        if (false === $this->inKioskMode) {
+            if ('' != $this->progressiveProfilingLimit) {
+                $this->usesProgressiveProfiling = true;
+
+                return $this->usesProgressiveProfiling;
+            }
+
+            // Search for a field with a progressive profiling setting on
+            foreach ($this->fields->toArray() as $field) {
+                if (false === $field->getShowWhenValueExists() || $field->getShowAfterXSubmissions() > 0) {
+                    $this->usesProgressiveProfiling = true;
+
+                    return $this->usesProgressiveProfiling;
+                }
+            }
+        }
+
+        $this->usesProgressiveProfiling = false;
+
+        return $this->usesProgressiveProfiling;
+    }
+
+    public function setProgressiveProfilingLimit(?int $progressiveProfilingLimit): static
+    {
+        $this->isChanged('progressiveProfilingLimit', $progressiveProfilingLimit);
+        $this->progressiveProfilingLimit = $progressiveProfilingLimit;
+
+        return $this;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getProgressiveProfilingLimit()
+    {
+        return $this->progressiveProfilingLimit;
+    }
+
+    public function setSubmissionLimit(?int $submissionLimit): self
+    {
+        $this->isChanged('submissionLimit', $submissionLimit);
+        $this->submissionLimit = $submissionLimit;
+
+        return $this;
+    }
+
+    public function getSubmissionLimit(): ?int
+    {
+        return $this->submissionLimit;
+    }
+
+    public function setSubmissionLimitMessage(?string $message): self
+    {
+        $this->isChanged('submissionLimitMessage', $message);
+        $this->submissionLimitMessage = $message;
+
+        return $this;
+    }
+
+    public function getSubmissionLimitMessage(): ?string
+    {
+        return $this->submissionLimitMessage;
+    }
+
+    public function getSubmissionCount(): int
+    {
+        return $this->submissionCount;
+    }
+
+    public function setSubmissionCount(int $count): self
+    {
+        $this->submissionCount = $count;
+
+        return $this;
+    }
+
+    public function isSubmissionLimitReached(): bool
+    {
+        return null !== $this->submissionLimit && $this->submissionLimit > 0 && $this->submissionCount >= $this->submissionLimit;
+    }
+}

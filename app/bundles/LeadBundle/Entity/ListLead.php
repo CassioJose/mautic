@@ -1,0 +1,135 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\LeadBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+
+#[ORM\Entity(repositoryClass: ListLeadRepository::class)]
+#[ORM\Table(name: 'lead_lists_leads')]
+#[ORM\Index(name: 'manually_removed', columns: ['manually_removed'])]
+#[ORM\Index(name: 'lead_id_lists_id_removed', columns: ['lead_id', 'leadlist_id', 'manually_removed'])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+class ListLead
+{
+    public const string TABLE_NAME = 'lead_lists_leads';
+
+    /**
+     * @var LeadList
+     */
+    #[ORM\Id]
+    #[ORM\ManyToOne(targetEntity: LeadList::class, inversedBy: 'leads')]
+    #[ORM\JoinColumn(name: 'leadlist_id', nullable: false, onDelete: 'CASCADE')]
+    private $list;
+
+    /**
+     * @var Lead
+     */
+    #[ORM\Id]
+    #[ORM\ManyToOne(targetEntity: Lead::class)]
+    #[ORM\JoinColumn(name: 'lead_id', nullable: false, onDelete: 'CASCADE')]
+    private $lead;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_added', type: 'datetime')]
+    private $dateAdded;
+
+    /**
+     * @var bool
+     */
+    #[ORM\Column(name: 'manually_removed', type: 'boolean')]
+    private $manuallyRemoved = false;
+
+    /**
+     * @var bool
+     */
+    #[ORM\Column(name: 'manually_added', type: 'boolean')]
+    private $manuallyAdded = false;
+
+    /**
+     * @return \DateTimeInterface
+     */
+    public function getDateAdded()
+    {
+        return $this->dateAdded;
+    }
+
+    /**
+     * @param \DateTime $date
+     */
+    public function setDateAdded($date): void
+    {
+        $this->dateAdded = $date;
+    }
+
+    /**
+     * @return Lead
+     */
+    public function getLead()
+    {
+        return $this->lead;
+    }
+
+    public function setLead(Lead $lead): void
+    {
+        $this->lead = $lead;
+    }
+
+    /**
+     * @return LeadList
+     */
+    public function getList()
+    {
+        return $this->list;
+    }
+
+    public function setList(LeadList $leadList): void
+    {
+        $this->list = $leadList;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getManuallyRemoved()
+    {
+        return $this->manuallyRemoved;
+    }
+
+    public function setManuallyRemoved(bool $manuallyRemoved): void
+    {
+        $this->manuallyRemoved = $manuallyRemoved;
+    }
+
+    /**
+     * @return bool
+     */
+    public function wasManuallyRemoved()
+    {
+        return $this->manuallyRemoved;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getManuallyAdded()
+    {
+        return $this->manuallyAdded;
+    }
+
+    public function setManuallyAdded(bool $manuallyAdded): void
+    {
+        $this->manuallyAdded = $manuallyAdded;
+    }
+
+    /**
+     * @return bool
+     */
+    public function wasManuallyAdded()
+    {
+        return $this->manuallyAdded;
+    }
+}

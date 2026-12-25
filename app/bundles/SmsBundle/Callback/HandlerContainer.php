@@ -1,0 +1,43 @@
+<?php
+
+namespace Mautic\SmsBundle\Callback;
+
+use Mautic\SmsBundle\Exception\CallbackHandlerNotFound;
+use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
+
+final class HandlerContainer
+{
+    /**
+     * @var CallbackInterface[]
+     */
+    private ?array $handlers = null;
+
+    /**
+     * @param iterable<CallbackInterface> $callbackHandlers
+     */
+    public function __construct(
+        #[AutowireIterator(tag: 'mautic.sms_callback_handler')]
+        iterable $callbackHandlers = [],
+    ) {
+        foreach ($callbackHandlers as $callbackHandler) {
+            $this->registerHandler($callbackHandler);
+        }
+    }
+
+    private function registerHandler(CallbackInterface $handler): void
+    {
+        $this->handlers[$handler->getTransportName()] = $handler;
+    }
+
+    /**
+     * @throws CallbackHandlerNotFound
+     */
+    public function getHandler(string $transportName): CallbackInterface
+    {
+        if (!isset($this->handlers[$transportName])) {
+            throw new CallbackHandlerNotFound("{$transportName} has not been registered");
+        }
+
+        return $this->handlers[$transportName];
+    }
+}

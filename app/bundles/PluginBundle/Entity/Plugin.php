@@ -1,0 +1,219 @@
+<?php
+
+namespace Mautic\PluginBundle\Entity;
+
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\Common\Collections\Collection;
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\CoreBundle\Entity\CacheInvalidateInterface;
+use Mautic\CoreBundle\Entity\CommonEntity;
+
+#[ORM\Entity(repositoryClass: PluginRepository::class)]
+#[ORM\Table(name: 'plugins')]
+#[ORM\UniqueConstraint(name: 'unique_bundle', columns: ['bundle'])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+class Plugin extends CommonEntity implements CacheInvalidateInterface
+{
+    public const string DESCRIPTION_DELIMITER_REGEX = "/\R---\R/";
+
+    public const string CACHE_NAMESPACE             = 'Plugin';
+
+    /**
+     * @var int|null
+     */
+    #[ORM\Id]
+    #[ORM\Column(type: 'integer', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    /**
+     * @var string
+     */
+    #[ORM\Column(type: 'string', length: 191)]
+    private $name;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'text', nullable: true)]
+    private $description;
+
+    private ?string $primaryDescription = null;
+
+    private ?string $secondaryDescription = null;
+
+    /**
+     * @var bool
+     */
+    #[ORM\Column(name: 'is_missing', type: 'boolean')]
+    private $isMissing = false;
+
+    /**
+     * @var string
+     */
+    #[ORM\Column(type: 'string', length: 50)]
+    private $bundle;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $version;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $author;
+
+    /**
+     * @var ArrayCollection<int, Integration>
+     */
+    #[ORM\OneToMany(targetEntity: Integration::class, mappedBy: 'plugin', fetch: 'EXTRA_LAZY', indexBy: 'id')]
+    private $integrations;
+
+    public function __construct()
+    {
+        $this->integrations = new ArrayCollection();
+    }
+
+    public function __clone()
+    {
+        $this->id = null;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getId()
+    {
+        return $this->id;
+    }
+
+    public function setName(string $name): static
+    {
+        $this->name = $name;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getName()
+    {
+        return $this->name;
+    }
+
+    public function setBundle(string $bundle): void
+    {
+        $this->bundle = $bundle;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getBundle()
+    {
+        return $this->bundle;
+    }
+
+    /**
+     * @return Collection<int, Integration>
+     */
+    public function getIntegrations(): Collection
+    {
+        return $this->integrations;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getDescription()
+    {
+        return $this->description;
+    }
+
+    public function setDescription(?string $description): void
+    {
+        $this->description = $description;
+        $this->splitDescriptions();
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getPrimaryDescription()
+    {
+        return $this->primaryDescription ?: $this->description;
+    }
+
+    public function hasSecondaryDescription(): bool
+    {
+        return $this->description && preg_match(self::DESCRIPTION_DELIMITER_REGEX, $this->description) >= 1;
+    }
+
+    public function getSecondaryDescription(): ?string
+    {
+        return $this->secondaryDescription;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getVersion()
+    {
+        return $this->version;
+    }
+
+    public function setVersion(?string $version): void
+    {
+        $this->version = $version;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getIsMissing()
+    {
+        return $this->isMissing;
+    }
+
+    public function setIsMissing(?bool $isMissing): void
+    {
+        $this->isMissing = $isMissing;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getAuthor()
+    {
+        return $this->author;
+    }
+
+    public function setAuthor(?string $author): void
+    {
+        $this->author = $author;
+    }
+
+    /**
+     * Splits description into primary and secondary.
+     */
+    public function splitDescriptions(): void
+    {
+        if ($this->hasSecondaryDescription()) {
+            $parts                      = preg_split(self::DESCRIPTION_DELIMITER_REGEX, $this->description);
+            $this->primaryDescription   = trim($parts[0]);
+            $this->secondaryDescription = trim($parts[1]);
+        }
+    }
+
+    public function getCacheNamespacesToDelete(): array
+    {
+        return [
+            self::CACHE_NAMESPACE,
+            Integration::CACHE_NAMESPACE,
+        ];
+    }
+}

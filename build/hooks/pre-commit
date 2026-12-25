@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+
+ROOT=$(git rev-parse --show-toplevel)
+
+echo "ecs pre commit hook start"
+
+ECS="vendor/bin/ecs"
+
+if [ -x "$ROOT/$ECS" ]; then
+
+    STAGED=$(git diff --cached --name-only --diff-filter=ACMR | grep '\.php$')
+
+    if [ -n "$STAGED" ]; then
+        # Fix changed (indexed) files
+        "$ROOT/$ECS" check $STAGED --fix --no-progress-bar
+
+        # Add the changes from ECS back to the git index:
+        git add $STAGED
+    fi
+
+else
+    echo ""
+    echo "Please install the dev dependencies, e.g.:"
+    echo ""
+    echo "  composer install"
+    echo ""
+fi
+
+echo "ecs pre commit hook finish"

@@ -1,0 +1,107 @@
+{% set isIndex = 'index' == tmpl %}
+{% set tmpl = 'list' %}
+{% extends isIndex ? '@MauticCore/Default/content.html.twig' : '@MauticCore/Default/raw_output.html.twig' %}
+
+{% block mauticContent 'point' %}
+
+{% block headerTitle 'mautic.points.menu.root'|trans %}
+
+{% block content %}
+  {% if isIndex %}
+    <div id="page-list-wrapper" class="{% if items|length > 0 or searchValue is not empty %}panel {% endif %}panel-default">
+        {{ include('@MauticCore/Helper/list_toolbar.html.twig', {
+            'searchValue': searchValue,
+            'searchPlaceholder': 'mautic.point.search.placeholder',
+            'searchScopes': searchScopes|default([]),
+            'searchScopeHint': searchScopeHint|default(null),
+            'action': currentRoute,
+            'page_actions': {
+                'templateButtons': {
+                    'new': permissions['point:points:create'],
+                },
+                'routeBase': 'point',
+            },
+            'bulk_actions': {
+                'routeBase': 'point',
+                'templateButtons': {
+                    'delete': permissions['point:points:delete'],
+                },
+            },
+            'quickFilters': {
+                'mautic.core.quick_filters.status': {
+                    'conflictGroup': true,
+                    'filters': [
+                        {
+                            'search': 'mautic.core.searchcommand.ispublished',
+                            'label': 'mautic.core.form.active',
+                            'tooltip': 'mautic.core.searchcommand.ispublished.description',
+                            'icon': 'ri-check-line'
+                        },
+                        {
+                            'search': 'mautic.core.searchcommand.isunpublished',
+                            'label': 'mautic.core.form.inactive',
+                            'tooltip': 'mautic.core.searchcommand.isunpublished.description',
+                            'icon': 'ri-close-line'
+                        }
+                    ]
+                },
+                'mautic.core.quick_filters.ownership': {
+                    'conflictGroup': true,
+                    'filters': [
+                        {
+                            'search': 'mautic.core.searchcommand.ismine',
+                            'label': 'mautic.core.searchcommand.ismine.label',
+                            'tooltip': 'mautic.core.searchcommand.ismine.description',
+                            'icon': 'ri-user-line'
+                        }
+                    ]
+                },
+                'mautic.point.quick_filters.type': {
+                    'conflictGroup': true,
+                    'filters': [
+                        {
+                            'search': 'mautic.point.searchcommand.type_gain.filter',
+                            'label': 'mautic.point.quick_filters.type.gain',
+                            'tooltip': 'mautic.point.quick_filters.type.gain.tooltip',
+                            'icon': 'ri-arrow-up-line'
+                        },
+                        {
+                            'search': 'mautic.point.searchcommand.type_loss.filter',
+                            'label': 'mautic.point.quick_filters.type.loss',
+                            'tooltip': 'mautic.point.quick_filters.type.loss.tooltip',
+                            'icon': 'ri-arrow-down-line'
+                        }
+                    ]
+                },
+                'mautic.core.quick_filters.others': {
+                    'filters': [
+                        {
+                            'search': 'mautic.point.searchcommand.isrepeatable',
+                            'label': 'mautic.point.quickfilter.repeatable.label',
+                            'tooltip': 'mautic.point.quickfilter.repeatable.tooltip',
+                            'icon': 'ri-repeat-line'
+                        },
+                        {
+                            'search': 'mautic.core.searchcommand.isuncategorized',
+                            'label': 'mautic.core.form.uncategorized',
+                            'tooltip': 'mautic.core.searchcommand.isuncategorized.description',
+                            'icon': 'ri-folder-unknow-line'
+                        }
+                    ]
+                }
+            }
+        }) }}
+        <div class="page-list">
+  {% endif %}
+
+  {{ include('@MauticPoint/Point/_list.html.twig') }}
+
+  {% if isIndex %}
+        </div>
+    </div>
+
+    {{ include('@MauticCore/Modules/protip.html.twig', {
+      tip: random(['mautic.protip.points.decay', 'mautic.protip.points.reduce', 'mautic.protip.points.limit'])
+  }) }}
+  {% endif %}
+{% endblock %}

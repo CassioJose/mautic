@@ -1,0 +1,193 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\LeadBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\ApiBundle\Serializer\Driver\ApiMetadataDriver;
+use Mautic\CoreBundle\Helper\InputHelper;
+
+#[ORM\Entity(repositoryClass: DoNotContactRepository::class)]
+#[ORM\Table(name: 'lead_donotcontact')]
+#[ORM\Index(name: 'leadid_reason_channel', columns: ['lead_id', 'channel', 'reason'])]
+#[ORM\Index(name: 'dnc_reason_search', columns: ['reason'])]
+#[ORM\Index(name: 'dnc_date_added', columns: ['date_added'])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+class DoNotContact
+{
+    /**
+     * Lead is contactable.
+     */
+    public const int IS_CONTACTABLE = 0;
+
+    /**
+     * Lead unsubscribed themselves.
+     */
+    public const int UNSUBSCRIBED = 1;
+
+    /**
+     * Lead was unsubscribed due to an unsuccessful send.
+     */
+    public const int BOUNCED = 2;
+
+    /**
+     * Lead was manually unsubscribed by user.
+     */
+    public const int MANUAL = 3;
+
+    /**
+     * @var int
+     */
+    #[ORM\Id]
+    #[ORM\Column(type: 'integer', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    #[ORM\ManyToOne(targetEntity: Lead::class, inversedBy: 'doNotContact')]
+    #[ORM\JoinColumn(name: 'lead_id', onDelete: 'CASCADE')]
+    private ?Lead $lead = null;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_added', type: 'datetime')]
+    private $dateAdded;
+
+    /**
+     * @var int
+     */
+    #[ORM\Column(type: 'smallint')]
+    private $reason = 0;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'text', nullable: true)]
+    private $comments;
+
+    /**
+     * @var string
+     */
+    #[ORM\Column(type: 'string', length: 191)]
+    private $channel;
+
+    #[ORM\Column(name: 'channel_id', type: 'integer', nullable: true)]
+    private ?int $channelId = null;
+
+    /**
+     * Prepares the metadata for API usage.
+     */
+    public static function loadApiMetadata(ApiMetadataDriver $metadata): void
+    {
+        $metadata->setGroupPrefix('doNotContact')
+            ->addListProperties(
+                [
+                    'id',
+                    'dateAdded',
+                    'reason',
+                    'comments',
+                    'channel',
+                    'channelId',
+                ]
+            )
+            ->addProperties(
+                [
+                    'lead',
+                ]
+            )
+            ->build();
+    }
+
+    /**
+     * @return int
+     */
+    public function getId()
+    {
+        return $this->id;
+    }
+
+    public function getLead(): ?Lead
+    {
+        return $this->lead;
+    }
+
+    public function setLead(Lead $lead): static
+    {
+        $this->lead = $lead;
+
+        return $this;
+    }
+
+    /**
+     * @return \DateTimeInterface
+     */
+    public function getDateAdded()
+    {
+        return $this->dateAdded;
+    }
+
+    public function setDateAdded(\DateTime $dateAdded): static
+    {
+        $this->dateAdded = $dateAdded;
+
+        return $this;
+    }
+
+    /**
+     * @return int
+     */
+    public function getReason()
+    {
+        return $this->reason;
+    }
+
+    public function setReason(int $reason): static
+    {
+        $this->reason = $reason;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getComments()
+    {
+        return $this->comments;
+    }
+
+    public function setComments(?string $comments): static
+    {
+        $this->comments = InputHelper::string((string) $comments);
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getChannel()
+    {
+        return $this->channel;
+    }
+
+    public function setChannel(string $channel): static
+    {
+        $this->channel = $channel;
+
+        return $this;
+    }
+
+    public function getChannelId(): ?int
+    {
+        return $this->channelId;
+    }
+
+    public function setChannelId(?int $channelId): static
+    {
+        $this->channelId = $channelId;
+
+        return $this;
+    }
+}

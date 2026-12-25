@@ -1,0 +1,122 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\EmailBundle\MonitoredEmail\Processor\Bounce;
+
+final class BouncedEmail
+{
+    /**
+     * @var string|null
+     */
+    private $email;
+
+    /**
+     * @var string|null
+     */
+    private $ruleCategory;
+
+    /**
+     * @var string|null
+     */
+    private $ruleNumber;
+
+    private ?string $bounceType = null;
+
+    private bool $final = false;
+
+    private ?string $bounceAddress = null;
+
+    /**
+     * @return string
+     */
+    public function getContactEmail()
+    {
+        return $this->email;
+    }
+
+    /**
+     * @param string $email
+     */
+    public function setContactEmail($email): static
+    {
+        $this->email = $email;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getRuleCategory()
+    {
+        return $this->ruleCategory;
+    }
+
+    /**
+     * @param string $ruleCategory
+     */
+    public function setRuleCategory($ruleCategory): static
+    {
+        $this->ruleCategory = $ruleCategory;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getRuleNumber()
+    {
+        return $this->ruleNumber;
+    }
+
+    /**
+     * @param string $ruleNumber
+     */
+    public function setRuleNumber($ruleNumber): static
+    {
+        $this->ruleNumber = $ruleNumber;
+
+        return $this;
+    }
+
+    public function getType(): ?string
+    {
+        return $this->bounceType;
+    }
+
+    public function setType(?string $bounceType): static
+    {
+        $this->bounceType = $bounceType;
+
+        return $this;
+    }
+
+    public function isFinal(): bool
+    {
+        return $this->final;
+    }
+
+    /**
+     * @param bool $final
+     */
+    public function setIsFinal($final): static
+    {
+        $this->final = (bool) $final;
+
+        return $this;
+    }
+
+    public function getBounceAddress(): ?string
+    {
+        return $this->bounceAddress;
+    }
+
+    public function setBounceAddress(?string $bounceAddress): static
+    {
+        $this->bounceAddress = $bounceAddress;
+
+        return $this;
+    }
+}

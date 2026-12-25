@@ -1,0 +1,122 @@
+<?php
+
+namespace Mautic\LeadBundle\EventListener;
+
+use DateTime;
+use Doctrine\ORM\EntityManagerInterface;
+use Mautic\CoreBundle\Helper\UserHelper;
+use Mautic\CoreBundle\Translation\Translator;
+use Mautic\LeadBundle\Entity\Lead;
+use Mautic\LeadBundle\Entity\LeadEventLog;
+use Mautic\LeadBundle\Entity\LeadEventLogRepository;
+use Mautic\LeadBundle\Entity\LeadList;
+use Mautic\LeadBundle\Event\LeadTimelineEvent;
+use Mautic\LeadBundle\Event\ListBatchChangeEvent;
+use Mautic\LeadBundle\Event\ListChangeEvent;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+
+final class TimelineEventLogSegmentSubscriber
+{
+    use TimelineEventLogTrait;
+
+    public function __construct(
+        LeadEventLogRepository $eventLogRepository,
+        private readonly UserHelper $userHelper,
+        Translator $translator,
+        private readonly EntityManagerInterface $em,
+    ) {
+        $this->eventLogRepository = $eventLogRepository;
+        $this->translator         = $translator;
+    }
+
+    #[AsEventListener(event: ListChangeEvent::class)]
+    public function onChange(ListChangeEvent $event): void
+    {
+        if (!($contact = $event->getLead()) instanceof Lead) {
+            return;
+        }
+
+        $this->writeEntries(
+            [$contact],
+            $event->getList(),
+            $event->wasAdded() ? 'added' : 'removed',
+            $event->getDate()
+        );
+    }
+
+    #[AsEventListener(event: LeadTimelineEvent::class)]
+    public function onTimelineGenerate(LeadTimelineEvent $event): void
+    {
+        $this->addEvents(
+            $event,
+            'segment_membership',
+            'mautic.lead.timeline.segment_membership',
+            'ri-pie-chart-line',
+            'lead',
+            'segment'
+        );
+    }
+
+    #[AsEventListener(event: ListBatchChangeEvent::class)]
+    public function onBatchChange(ListChangeEvent $event): void
+    {
+        if (!$contacts = $event->getLeads()) {
+            return;
+        }
+
+        $this->writeEntries(
+            $contacts,
+            $event->getList(),
+            $event->wasAdded() ? 'added' : 'removed',
+            $event->getDate()
+        );
+    }
+
+    /**
+     * @param Lead[] $contacts
+     */
+    private function writeEntries(array $contacts, LeadList $segment, string $action, ?DateTime $date = null): void
+    {
+        $user                    = $this->userHelper->getUser();
+        $logs                    = [];
+        $detachContactReferences = false;
+
+        foreach ($contacts as $key => $contact) {
+            if (!$contact instanceof Lead) {
+                $id                      = is_array($contact) ? $contact['id'] : $contact;
+                $contact                 = $this->em->getReference(Lead::class, $id);
+                $contacts[$key]          = $contact;
+                $detachContactReferences = true;
+            }
+
+            $log = new LeadEventLog();
+            $log->setUserId($user->getId())
+                ->setUserName($user->getUserIdentifier() ?: $this->translator->trans('mautic.core.system'))
+                ->setLead($contact)
+                ->setBundle('lead')
+                ->setAction($action)
+                ->setObject('segment')
+                ->setObjectId($segment->getId())
+                ->setProperties(
+                    [
+                        'object_description' => $segment->getName(),
+                    ]
+                );
+
+            if ($date instanceof DateTime) {
+                $log->setDateAdded($date);
+            }
+
+            $logs[] = $log;
+        }
+
+        $this->eventLogRepository->saveEntities($logs);
+        $this->eventLogRepository->detachEntities($logs);
+
+        if ($detachContactReferences) {
+            foreach ($contacts as $contact) {
+                $this->em->detach($contact);
+            }
+        }
+    }
+}

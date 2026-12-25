@@ -1,0 +1,248 @@
+<?php
+
+namespace Mautic\CoreBundle\Helper;
+
+use Mautic\CoreBundle\Helper\ListParser\ArrayListParser;
+use Mautic\CoreBundle\Helper\ListParser\BarListParser;
+use Mautic\CoreBundle\Helper\ListParser\Exception\FormatNotSupportedException;
+use Mautic\CoreBundle\Helper\ListParser\JsonListParser;
+use Mautic\CoreBundle\Helper\ListParser\ListParserInterface;
+use Mautic\CoreBundle\Helper\ListParser\ValueListParser;
+use Mautic\CoreBundle\Translation\Translator;
+use Symfony\Contracts\Service\Attribute\Required;
+
+abstract class AbstractFormFieldHelper
+{
+    /**
+     * Json encoded format.
+     */
+    public const string FORMAT_JSON = 'json';
+
+    /**
+     * Bar format value1|value2.
+     */
+    public const string FORMAT_BAR = 'bar';
+
+    /**
+     * Simple value => label array.
+     */
+    public const string FORMAT_SIMPLE_ARRAY = 'simple_array';
+
+    /**
+     * Array [['value' => 'value', 'label' => 'label'] ..].
+     */
+    public const string FORMAT_ARRAY = 'array';
+
+    /**
+     * @var string
+     */
+    protected $translationKeyPrefix;
+
+    protected Translator $translator;
+
+    /**
+     * @return mixed
+     */
+    abstract public function setTranslationKeyPrefix();
+
+    /**
+     * @return mixed
+     */
+    abstract public function getTypes();
+
+    public function __construct()
+    {
+        $this->setTranslationKeyPrefix();
+    }
+
+    #[Required]
+    public function autowireFormFieldHelper(
+        Translator $translator,
+    ): void {
+        $this->translator = $translator;
+    }
+
+    public function getChoiceList(array $customFields = []): array
+    {
+        $choices = [];
+
+        foreach ($this->getTypes() as $v => $type) {
+            $choices[$this->translator->transConditional("mautic.core.type.{$v}", "{$this->translationKeyPrefix}{$v}")] = $v;
+        }
+
+        foreach ($customFields as $v => $f) {
+            $choices[$this->translator->trans($f['label'])] = $v;
+        }
+
+        ksort($choices);
+
+        return $choices;
+    }
+
+    /**
+     * Format a string into an array.
+     */
+    public static function parseList(array|string|int|float|bool|null $list): array
+    {
+        return static::parseChoiceList(
+            self::parseListsWithParsers(
+                $list,
+                [
+                    new JsonListParser(),
+                    new BarListParser(),
+                    new ValueListParser(),
+                    new ArrayListParser(),
+                ]
+            )
+        );
+    }
+
+    /**
+     * Same as parseList method above but it will return labels as keys.
+     *
+     * @return mixed[]
+     */
+    public static function parseListForChoices(array|string|int|float|bool|null $list): array
+    {
+        return static::parseChoiceList(
+            self::parseListsWithParsers(
+                $list,
+                [
+                    new JsonListParser(),
+                    new BarListParser(),
+                    new ValueListParser(),
+                    new ArrayListParser(),
+                ]
+            ),
+            true
+        );
+    }
+
+    /**
+     * @return mixed[]
+     */
+    public static function parseBooleanList(array|string|int|float|bool|null $list): array
+    {
+        return static::parseChoiceList(
+            self::parseListsWithParsers(
+                $list,
+                [
+                    new JsonListParser(),
+                    new BarListParser(),
+                    new ValueListParser(),
+                ]
+            )
+        );
+    }
+
+    /**
+     * @return mixed[]|string|false
+     */
+    public static function formatList(string $format, array $choices): array|string|false
+    {
+        switch ($format) {
+            case self::FORMAT_JSON:
+                return json_encode($choices);
+            case self::FORMAT_BAR:
+                return implode('|', $choices);
+            case self::FORMAT_SIMPLE_ARRAY:
+                if (isset($choices[0]) && isset($choices[0]['label'])) {
+                    $array = [];
+
+                    foreach ($choices as $choice) {
+                        $array[$choice['value']] = $choice['label'];
+                    }
+
+                    return $array;
+                }
+
+                return $choices;
+            case self::FORMAT_ARRAY:
+                $array = [];
+                foreach ($choices as $value => $label) {
+                    $array[] = [
+                        'label' => $label,
+                        'value' => $value,
+                    ];
+                }
+
+                return $array;
+        }
+
+        return false;
+    }
+
+    protected static function parseChoiceList(array $list, bool $labelsAsKeys = false): array
+    {
+        $choices = [];
+        foreach ($list as $value => $label) {
+            if (is_array($label) && array_key_exists('value', $label)) {
+                $value = $label['value'];
+                $label = $label['label'];
+
+                if ('' === $value || null === $value) {
+                    // Value is empty which can't work as a key
+                    continue;
+                }
+
+                $choices = self::appendChoice($choices, $label, $value, $labelsAsKeys);
+
+                continue;
+            }
+
+            if (('' === $label || null === $label) && '' === $value) {
+                // Both label and value are empty which can't work as choices
+                continue;
+            }
+
+            if (is_array($label)) {
+                // Process the label as an array as this is likely an option group
+                $key = trim(html_entity_decode($value, ENT_QUOTES));
+
+                $choices[$key] = static::parseChoiceList($label);
+                continue;
+            }
+
+            $choices = self::appendChoice($choices, $label, $value, $labelsAsKeys);
+        }
+
+        return $choices;
+    }
+
+    /**
+     * @param array<string, mixed> $choices
+     *
+     * @return mixed[]
+     */
+    private static function appendChoice(array $choices, string $label, string $value, bool $labelsAsKeys = false): array
+    {
+        $label = trim(html_entity_decode($label, ENT_QUOTES));
+        $value = trim(html_entity_decode($value, ENT_QUOTES));
+
+        if ($labelsAsKeys) {
+            $choices[$label] = $value;
+        } else {
+            $choices[$value] = $label;
+        }
+
+        return $choices;
+    }
+
+    /**
+     * @param ListParserInterface[] $parsers
+     *
+     * @return mixed[]
+     */
+    private static function parseListsWithParsers(array|string|int|float|bool|null $list, array $parsers): array
+    {
+        foreach ($parsers as $parser) {
+            try {
+                $list = $parser->parse($list);
+            } catch (FormatNotSupportedException) {
+                continue;
+            }
+        }
+
+        return $list;
+    }
+}

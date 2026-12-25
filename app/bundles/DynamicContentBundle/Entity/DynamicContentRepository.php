@@ -1,0 +1,212 @@
+<?php
+
+namespace Mautic\DynamicContentBundle\Entity;
+
+use Doctrine\ORM\QueryBuilder;
+use Doctrine\ORM\Tools\Pagination\Paginator;
+use Mautic\CoreBundle\Entity\CommonRepository;
+use Mautic\CoreBundle\Helper\Serializer;
+use Mautic\ProjectBundle\Entity\ProjectRepositoryTrait;
+
+/**
+ * @extends CommonRepository<DynamicContent>
+ */
+final class DynamicContentRepository extends CommonRepository
+{
+    use ProjectRepositoryTrait;
+
+    /**
+     * Get a list of entities.
+     *
+     * @return Paginator
+     */
+    public function getEntities(array $args = []): iterable
+    {
+        $q = $this->createQueryBuilder('e', 'e.id');
+
+        if (empty($args['iterable_mode'])) {
+            $q->leftJoin('e.category', 'c');
+        }
+
+        $args['qb'] = $q;
+
+        return parent::getEntities($args);
+    }
+
+    protected function addSearchCommandWhereClause(QueryBuilder|\Doctrine\DBAL\Query\QueryBuilder $queryBuilder, \stdClass $filter): array
+    {
+        [$expr, $parameters] = $this->addStandardSearchCommandWhereClause($queryBuilder, $filter);
+        if ($expr) {
+            return [$expr, $parameters];
+        }
+
+        [$expr, $parameters] = parent::addSearchCommandWhereClause($queryBuilder, $filter);
+        if ($expr) {
+            return [$expr, $parameters];
+        }
+
+        $command         = $filter->command;
+        $unique          = $this->generateRandomParameterName();
+
+        switch ($command) {
+            case $this->translator->trans('mautic.core.searchcommand.lang'):
+                $langUnique      = $this->generateRandomParameterName();
+                $langValue       = $filter->string.'_%';
+                $forceParameters = [
+                    $langUnique => $langValue,
+                    $unique     => $filter->string,
+                ];
+                $expr = $queryBuilder->expr()->or(
+                    $queryBuilder->expr()->eq('e.language', ":{$unique}"),
+                    $queryBuilder->expr()->like('e.language', ":{$langUnique}")
+                );
+                break;
+            case $this->translator->trans('mautic.project.searchcommand.name'):
+            case $this->translator->trans('mautic.project.searchcommand.name', [], null, 'en_US'):
+                return $this->handleProjectFilter(
+                    $this->getEntityManager()->getConnection()->createQueryBuilder(),
+                    'dynamic_content_id',
+                    'dynamic_content_projects_xref',
+                    $this->getTableAlias(),
+                    $filter->string,
+                    $filter->not
+                );
+        }
+
+        if ($expr && $filter->not) {
+            $expr = $queryBuilder->expr()->not($expr);
+        }
+
+        if (!empty($forceParameters)) {
+            $parameters = $forceParameters;
+        }
+
+        return [$expr, $parameters];
+    }
+
+    /**
+     * @return string[]
+     */
+    public function getSearchCommands(): array
+    {
+        $commands = [
+            'mautic.core.searchcommand.ispublished',
+            'mautic.core.searchcommand.isunpublished',
+            'mautic.core.searchcommand.isuncategorized',
+            'mautic.core.searchcommand.ismine',
+            'mautic.core.searchcommand.category',
+            'mautic.core.searchcommand.lang',
+            'mautic.project.searchcommand.name',
+        ];
+
+        return array_merge($commands, parent::getSearchCommands());
+    }
+
+    /**
+     * @return array<array<string>>
+     */
+    protected function getDefaultOrder(): array
+    {
+        return [
+            ['e.name', 'ASC'],
+        ];
+    }
+
+    public function getTableAlias(): string
+    {
+        return 'e';
+    }
+
+    /**
+     * Up the sent counts.
+     */
+    public function upSentCount(int|string $id, int $increaseBy = 1): void
+    {
+        $q = $this->getEntityManager()->getConnection()->createQueryBuilder();
+
+        $q->update(MAUTIC_TABLE_PREFIX.'dynamic_content')
+            ->set('sent_count', 'sent_count + '.$increaseBy)
+            ->where('id = '.(int) $id);
+
+        $q->executeStatement();
+    }
+
+    /**
+     * @param string|array<int|string> $search
+     */
+    public function getDynamicContentList(string|array $search = '', int $limit = 10, int $start = 0, bool $viewOther = false, bool|string $topLevel = false, array $ignoreIds = [], ?string $where = null): array
+    {
+        $q = $this->createQueryBuilder('e');
+        $q->select('partial e.{id, name, language}');
+
+        if (!empty($search)) {
+            if (is_array($search)) {
+                $search = array_map(intval(...), $search);
+                $q->andWhere($q->expr()->in('e.id', ':search'))
+                  ->setParameter('search', $search);
+            } else {
+                $q->andWhere($q->expr()->like('e.name', ':search'))
+                  ->setParameter('search', "%{$search}%");
+            }
+        }
+
+        if (!$viewOther) {
+            $q->andWhere($q->expr()->eq('e.createdBy', ':id'))
+                ->setParameter('id', $this->currentUser->getId());
+        }
+
+        if ('translation' == $topLevel) {
+            // only get top level pages
+            $q->andWhere($q->expr()->isNull('e.translationParent'));
+        } elseif ('variant' == $topLevel) {
+            $q->andWhere($q->expr()->isNull('e.variantParent'));
+        }
+
+        if ($ignoreIds !== []) {
+            $q->andWhere($q->expr()->notIn('e.id', ':dwc_ids'))
+                ->setParameter('dwc_ids', $ignoreIds);
+        }
+
+        if ($where) {
+            $q->andWhere($where);
+        }
+
+        $q->orderBy('e.name');
+
+        if (!empty($limit)) {
+            $q->setFirstResult($start)
+                ->setMaxResults($limit);
+        }
+
+        return $q->getQuery()->getArrayResult();
+    }
+
+    public function getDynamicContentForSlotFromCampaign(string $slot): DynamicContent|false
+    {
+        $qb = $this->getEntityManager()->getConnection()->createQueryBuilder();
+
+        $qb->select('ce.properties')
+            ->from(MAUTIC_TABLE_PREFIX.'campaign_events', 'ce')
+            ->leftJoin('ce', MAUTIC_TABLE_PREFIX.'campaigns', 'c', 'c.id = ce.campaign_id')
+            ->andWhere($qb->expr()->eq('ce.type', $qb->expr()->literal('dwc.decision')))
+            ->andWhere($qb->expr()->like('ce.properties', ':slot'))
+            ->setParameter('slot', '%'.$slot.'%')
+            ->orderBy('c.is_published');
+
+        $result = $qb->executeQuery()->fetchAllAssociative();
+
+        foreach ($result as $item) {
+            $properties = Serializer::decode($item['properties']);
+
+            if (isset($properties['dynamicContent'])) {
+                $dwc = $this->getEntity($properties['dynamicContent']);
+
+                if ($dwc instanceof DynamicContent) {
+                    return $dwc;
+                }
+            }
+        }
+
+        return false;
+    }
+}

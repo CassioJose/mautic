@@ -1,0 +1,119 @@
+{% set searchValue = searchValue|default('') %}
+{% set target = target|default('.page-list') %}
+{% set overlayTarget = overlayTarget|default(target) %}
+{% set overlayEnabled = overlayDisabled is defined and overlayDisabled is not empty ? 'false' : 'true' %}
+{% set id = searchId|default('list-search') %}
+{% set tmpl = tmpl|default('list') %}
+{% set scopeCommands = [] %}
+{% if searchScopes is defined and searchScopes is not empty %}
+    {% for scope in searchScopes %}
+        {% if scope.disabled|default(false) is same as(false) %}
+            {% set scopeCommands = scopeCommands|merge([scope.command|default('')]) %}
+        {% endif %}
+    {% endfor %}
+    {% set parsedScope = search_scope_parse(searchValue, scopeCommands) %}
+    {% set displaySearchValue = parsedScope.command ? parsedScope.value : searchValue %}
+{% else %}
+    {% set parsedScope = {'command': '', 'value': searchValue} %}
+    {% set displaySearchValue = searchValue %}
+{% endif %}
+{% set hasActiveSearch = searchValue|trim is not empty %}
+
+<button type="button" id="btn-filter" hidden tabindex="-1" aria-hidden="true" data-livesearch-parent="{{ id|escape('html_attr') }}" data-livesearch-action="search"></button>
+<div class="d-flex flex-grow-1">
+    {% if searchScopes is defined and searchScopes is not empty %}
+        {{ include('@MauticCore/Helper/search_scope.html.twig', {
+            id: id,
+            searchValue: searchValue,
+            searchScopes: searchScopes,
+            searchScopeHint: searchScopeHint|default(null),
+            scopeCommands: scopeCommands,
+            parsedScope: parsedScope,
+        }) }}
+    {% endif %}
+    {{ include('@MauticCore/Components/search-input.html.twig', {
+        id: id,
+        name: 'search',
+        size: 'lg',
+        value: displaySearchValue,
+        hasValue: hasActiveSearch,
+        placeholder: searchPlaceholder|default('mautic.core.forms.field.search'),
+        labelText: searchPlaceholder|default('mautic.core.forms.field.search'),
+        wrapperClass: 'flex-grow-1',
+        attributes: {
+            'class': 'search',
+            'data-toggle': 'livesearch',
+            'data-target': target,
+            'data-tmpl': tmpl,
+            'data-action': action|default(''),
+            'data-overlay': overlayEnabled,
+            'data-overlay-text': 'mautic.core.search.livesearch'|trans,
+            'data-overlay-target': overlayTarget
+        }
+    }, with_context = false) }}
+</div>
+{% if (filters is defined and filters is not empty) or (quickFilters is defined and quickFilters is not empty) %}
+{% set filtering %}
+<div class="row">
+    {% if quickFilters is defined and quickFilters is not empty %}
+    <div class="{% if filters is defined and filters is not empty %}col-xs-6 p-0{% endif %}">
+        {{ include('@MauticCore/Helper/list_quickfilters.html.twig', {
+            'quickFilters': quickFilters
+        }) }}
+    </div>
+    {% endif %}
+    {% if filters is defined and filters is not empty %}
+    <div class="{{ quickFilters is defined and quickFilters is not empty ? 'col-xs-6' : 'col-xs-12' }} p-0">
+        <div class="dropdown-header mt-0">{{ filtersLabel|default('mautic.core.quick_filters.more')|trans }}</div>
+        <div class="px-16">
+            {{- include('@MauticCore/Helper/list_filters.html.twig', {
+                filters: filters,
+                target: target|default(null),
+                tmpl: tmpl|default(null)
+            }) -}}
+        </div>
+    </div>
+    {% endif %}
+</div>
+<div class="row">
+    <div class="footer-buttons d-flex flex-nowrap gap-1 mt-24">
+        {% include '@MauticCore/Helper/button.html.twig' with {
+            buttons: [
+                {
+                    label: 'mautic.core.reset_filter',
+                    variant: 'secondary',
+                    attributes: {'type': 'button', 'data-filter-action': 'reset'},
+                    size: 'lg'
+                },
+                {
+                    label: 'mautic.core.apply_filter',
+                    variant: 'primary',
+                    attributes: {'type': 'button', 'data-filter-action': 'apply'},
+                    size: 'lg'
+                }
+            ]
+        } %}
+    </div>
+</div>
+{% endset %}
+
+{% include '@MauticCore/Helper/button.html.twig' with {
+    buttons: [
+    {
+        variant: 'ghost',
+        icon_only: true,
+        icon: 'ri-filter-line ri-1x',
+        attributes: {
+            'type': 'button',
+            'data-bs-container': 'body',
+            'data-bs-toggle': 'popover',
+            'data-quick-filter': '',
+            'data-bs-html': 'true',
+            'data-bs-placement': 'left',
+            'data-bs-content': filtering|escape('html_attr')
+        },
+        label: 'mautic.core.quick_filters'
+    }
+    ]
+} %}
+{% endif %}

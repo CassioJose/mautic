@@ -1,0 +1,73 @@
+{#
+Variables:
+- note
+- lead
+- permissions
+#}
+{% set icon = 'ri-sticky-note-2-line' %}
+{% if 'email' == note.type %}
+{% set icon = 'ri-mail-line' %}
+{% elseif 'call' == note.type %}
+{% set icon = 'ri-phone-line' %}
+{% elseif 'meeting' == note.type %}
+{% set icon = 'ri-video-chat-line' %}
+{% endif %}
+<li class="note-single mb-24" id="LeadNote{{ note.id }}">
+    <div class="note-body d-flex p-0 mb-16">
+        <div class="height-auto icon text-end">
+            <div class="icon-wrapper d-flex align-items-center justify-content-center"><i class="ri-lg fs-22 {{ icon }}"></i></div>
+        </div>
+        <div class="tile media-body p-24">
+
+            <div class="d-flex justify-content-between align-items-center mb-16 flex-wrap flex-xl-nowrap">
+                <span class="fw-bold text-truncate d-block"><i class="ri-user-6-line me-5"></i>{{ note.createdByUser }}</span>
+                <div class="d-flex flex-grow-1 align-items-center justify-content-between justify-content-xl-end gap-12">
+                    <span class="small text-secondary">{{ dateToFullConcat(note.dateTime) }}</span>
+                    <div class="float-end btn-group">
+                        {% if permissions['edit'] %}
+                        {% include '@MauticCore/Helper/button.html.twig' with {
+                            buttons: [
+                                {
+                                    label: 'mautic.lead.note.header.edit',
+                                    variant: 'ghost',
+                                    icon_only: true,
+                                    icon: 'ri-edit-line',
+                                    size: 'xs',
+                                    href: url('mautic_contactnote_action', {'leadId': lead.id, 'objectAction': 'edit', 'objectId': note.id}),
+                                    attributes: {
+                                        'data-toggle': 'ajaxmodal',
+                                        'data-target': '#MauticSharedModal'
+                                    }
+                                }
+                            ]
+                        } %}
+                        {% endif %}
+                        {% if permissions['delete'] %}
+                        {% include '@MauticCore/Helper/button.html.twig' with {
+                            buttons: [
+                                {
+                                    label: 'mautic.lead.note.confirmdelete',
+                                    variant: 'ghost',
+                                    icon_only: true,
+                                    danger: 'true',
+                                    icon: 'ri-delete-bin-line',
+                                    size: 'xs',
+                                    href: path('mautic_contactnote_action', {'objectAction': 'delete', 'objectId': note.id, 'leadId': lead.id}),
+                                    attributes: {
+                                        'data-toggle': 'confirmation',
+                                        'data-message': 'mautic.lead.note.confirmdelete'|trans,
+                                        'data-confirm-text': 'mautic.core.form.delete'|trans,
+                                        'data-confirm-callback': 'executeAction',
+                                        'data-cancel-text': 'mautic.core.form.cancel'|trans
+                                    }
+                                }
+                            ]
+                        } %}
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+            <div class="fs-18">{{ note.text|purify }}</div>
+        </div>
+    </div>
+</li>

@@ -1,0 +1,873 @@
+<?php
+
+namespace Mautic\FormBundle\Entity;
+
+use ApiPlatform\Metadata\ApiResource;
+use ApiPlatform\Metadata\Delete;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\GetCollection;
+use ApiPlatform\Metadata\Patch;
+use ApiPlatform\Metadata\Post;
+use ApiPlatform\Metadata\Put;
+use Doctrine\DBAL\Types\Types;
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\ApiBundle\Serializer\Driver\ApiMetadataDriver;
+use Mautic\CoreBundle\Doctrine\Type\ArrayType;
+use Mautic\CoreBundle\Entity\Attribute\OwnershipParent;
+use Mautic\CoreBundle\Entity\UuidInterface;
+use Mautic\CoreBundle\Entity\UuidTrait;
+use Mautic\CoreBundle\Helper\InputHelper;
+use Mautic\FormBundle\ProgressiveProfiling\DisplayManager;
+use Mautic\LeadBundle\Entity\Lead;
+use Symfony\Component\Serializer\Attribute\Groups;
+
+#[ORM\Entity(repositoryClass: FieldRepository::class)]
+#[ORM\Table(name: self::TABLE_NAME)]
+#[ORM\Index(name: 'form_field_type_search', columns: ['type'])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+#[ApiResource(
+    operations: [
+        new GetCollection(security: "is_granted('form:forms:viewown')"),
+        new Post(security: "is_granted('form:forms:create')"),
+        new Get(security: "is_granted('form:forms:viewown', object)"),
+        new Put(security: "is_granted('form:forms:editown', object)"),
+        new Patch(security: "is_granted('form:forms:editother', object)"),
+        new Delete(security: "is_granted('form:forms:deleteown', object)"),
+    ],
+    normalizationContext: [
+        'groups'                  => ['field:read'],
+        'swagger_definition_name' => 'Read',
+    ],
+    denormalizationContext: [
+        'groups'                  => ['field:write'],
+        'swagger_definition_name' => 'Write',
+    ]
+)]
+#[OwnershipParent(association: 'form')]
+class Field implements UuidInterface
+{
+    use UuidTrait;
+
+    public const string TABLE_NAME  = 'form_fields';
+
+    public const string ENTITY_NAME = 'form_field';
+
+    /**
+     * @var int|null
+     */
+    #[Groups(['field:read', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Id]
+    #[ORM\Column(type: 'integer', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    /**
+     * @var string
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(type: Types::TEXT)]
+    private $label;
+
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'show_label', type: Types::BOOLEAN, nullable: true)]
+    private ?bool $showLabel = true;
+
+    /**
+     * @var string
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(type: Types::STRING, length: 191)]
+    private $alias;
+
+    /**
+     * @var string
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(type: Types::STRING, length: 191)]
+    private $type;
+
+    /**
+     * @var bool
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'is_custom', type: Types::BOOLEAN)]
+    private $isCustom = false;
+
+    /**
+     * @var array
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'custom_parameters', type: ArrayType::ARRAY, nullable: true)]
+    private $customParameters = [];
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'default_value', type: Types::TEXT, nullable: true)]
+    private $defaultValue;
+
+    /**
+     * @var bool
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'is_required', type: Types::BOOLEAN)]
+    private $isRequired = false;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'validation_message', type: Types::TEXT, nullable: true)]
+    private $validationMessage;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'help_message', type: Types::TEXT, nullable: true)]
+    private $helpMessage;
+
+    /**
+     * @var int|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'field_order', type: Types::INTEGER, nullable: true)]
+    private $order = 0;
+
+    /**
+     * @var array
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(type: ArrayType::ARRAY, nullable: true)]
+    private $properties = [];
+
+    /**
+     * @var array<string, mixed>|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(type: Types::JSON, nullable: true)]
+    private $validation = [];
+
+    /**
+     * @var array<string,mixed>|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(type: 'json', nullable: true)]
+    private $conditions = [];
+
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\ManyToOne(targetEntity: Form::class, inversedBy: 'fields')]
+    #[ORM\JoinColumn(name: 'form_id', nullable: false, onDelete: 'CASCADE')]
+    private ?Form $form = null;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'label_attr', type: Types::STRING, length: 191, nullable: true)]
+    private $labelAttributes;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'input_attr', type: Types::STRING, length: 191, nullable: true)]
+    private $inputAttributes;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'container_attr', type: Types::STRING, length: 191, nullable: true)]
+    private $containerAttributes;
+
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'save_result', type: Types::BOOLEAN, nullable: true)]
+    private ?bool $saveResult = true;
+
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'is_auto_fill', type: Types::BOOLEAN, nullable: true)]
+    private ?bool $isAutoFill = false;
+
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'is_read_only', type: Types::BOOLEAN, options: ['default' => false])]
+    private bool $isReadOnly = false;
+
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'field_width', type: Types::STRING, length: 50, options: ['default' => '100%'])]
+    private string $fieldWidth = '100%';
+
+    private ?array $changes = null;
+
+    private int|string|null $sessionId = null;
+
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'show_when_value_exists', type: Types::BOOLEAN, nullable: true)]
+    private ?bool $showWhenValueExists = null;
+
+    /**
+     * @var int|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'show_after_x_submissions', type: Types::INTEGER, nullable: true)]
+    private $showAfterXSubmissions;
+
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'always_display', type: Types::BOOLEAN, nullable: true)]
+    private ?bool $alwaysDisplay = null;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'parent_id', type: 'string', length: 191, nullable: true)]
+    private $parent;
+
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'mapped_object', type: Types::STRING, length: 191, nullable: true)]
+    private ?string $mappedObject = null;
+
+    #[Groups(['field:read', 'field:write', 'form:read', 'campaign:read', 'email:read'])]
+    #[ORM\Column(name: 'mapped_field', type: Types::STRING, length: 191, nullable: true)]
+    private ?string $mappedField = null;
+
+    public ?int $deletedId = null;
+
+    public function __clone()
+    {
+        $this->id   = null;
+        $this->form = null;
+    }
+
+    /**
+     * Prepares the metadata for API usage.
+     */
+    public static function loadApiMetadata(ApiMetadataDriver $metadata): void
+    {
+        $metadata->setGroupPrefix('form')
+            ->addProperties(
+                [
+                    'id',
+                    'label',
+                    'showLabel',
+                    'alias',
+                    'type',
+                    'defaultValue',
+                    'isRequired',
+                    'validationMessage',
+                    'helpMessage',
+                    'order',
+                    'properties',
+                    'validation',
+                    'parent',
+                    'conditions',
+                    'labelAttributes',
+                    'inputAttributes',
+                    'containerAttributes',
+                    'saveResult',
+                    'isAutoFill',
+                    'isReadOnly',
+                    'mappedObject',
+                    'mappedField',
+                    'fieldWidth',
+                ]
+            )
+            ->build();
+    }
+
+    private function isChanged(string $prop, array|string|int|bool|null $val): void
+    {
+        if ($this->{$prop} != $val) {
+            $this->changes[$prop] = [$this->{$prop}, $val];
+        }
+    }
+
+    public function getChanges(): ?array
+    {
+        return $this->changes;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getId()
+    {
+        return $this->id;
+    }
+
+    public function setLabel(string $label): static
+    {
+        $this->isChanged('label', $label);
+        $this->label = $label;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getLabel()
+    {
+        return $this->label;
+    }
+
+    public function setAlias(string $alias): static
+    {
+        $this->isChanged('alias', $alias);
+        $this->alias = $alias;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getAlias()
+    {
+        return $this->alias;
+    }
+
+    public function setType(string $type): static
+    {
+        $this->isChanged('type', $type);
+        $this->type = $type;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getType()
+    {
+        return $this->type;
+    }
+
+    /**
+     * @param string $defaultValue
+     */
+    public function setDefaultValue($defaultValue): static
+    {
+        $this->isChanged('defaultValue', $defaultValue);
+        $this->defaultValue = $defaultValue;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getDefaultValue()
+    {
+        return $this->defaultValue;
+    }
+
+    public function setIsRequired(bool $isRequired): static
+    {
+        $this->isChanged('isRequired', $isRequired);
+        $this->isRequired = $isRequired;
+
+        return $this;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getIsRequired()
+    {
+        return $this->isRequired;
+    }
+
+    /**
+     * Proxy function to getIsRequired.
+     *
+     * @return bool
+     */
+    public function isRequired()
+    {
+        return $this->isRequired;
+    }
+
+    public function setOrder(int $order): static
+    {
+        $this->isChanged('order', $order);
+        $this->order = $order;
+
+        return $this;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getOrder()
+    {
+        return $this->order;
+    }
+
+    public function setProperties(array $properties): static
+    {
+        $this->isChanged('properties', $properties);
+        $this->properties = $properties;
+
+        return $this;
+    }
+
+    public function getProperties(): array
+    {
+        return $this->properties;
+    }
+
+    public function setValidation(array $validation): static
+    {
+        $this->isChanged('validation', $validation);
+        $this->validation = $validation;
+
+        return $this;
+    }
+
+    public function getValidation(): array
+    {
+        return $this->validation;
+    }
+
+    /**
+     * @param string $validationMessage
+     */
+    public function setValidationMessage($validationMessage): static
+    {
+        $this->isChanged('validationMessage', $validationMessage);
+        $this->validationMessage = $validationMessage;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getValidationMessage()
+    {
+        return $this->validationMessage;
+    }
+
+    public function setForm(Form $form): static
+    {
+        $this->form = $form;
+
+        return $this;
+    }
+
+    public function getForm(): ?Form
+    {
+        return $this->form;
+    }
+
+    /**
+     * @param string $labelAttributes
+     */
+    public function setLabelAttributes($labelAttributes): static
+    {
+        $this->isChanged('labelAttributes', $labelAttributes);
+        $this->labelAttributes = $labelAttributes;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getLabelAttributes()
+    {
+        return $this->labelAttributes;
+    }
+
+    /**
+     * @param string $inputAttributes
+     */
+    public function setInputAttributes($inputAttributes): static
+    {
+        $this->isChanged('inputAttributes', $inputAttributes);
+        $this->inputAttributes = $inputAttributes;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getInputAttributes()
+    {
+        return $this->inputAttributes;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getContainerAttributes()
+    {
+        return $this->containerAttributes;
+    }
+
+    public function setContainerAttributes(?string $containerAttributes): static
+    {
+        $this->containerAttributes = $containerAttributes;
+
+        return $this;
+    }
+
+    /**
+     * @return array<string,mixed>
+     */
+    public function convertToArray(): array
+    {
+        return get_object_vars($this);
+    }
+
+    public function setShowLabel(?bool $showLabel): static
+    {
+        $this->isChanged('showLabel', $showLabel);
+        $this->showLabel = $showLabel;
+
+        return $this;
+    }
+
+    public function getShowLabel(): ?bool
+    {
+        return $this->showLabel;
+    }
+
+    /**
+     * Proxy function to getShowLabel().
+     */
+    public function showLabel(): ?bool
+    {
+        return $this->showLabel;
+    }
+
+    /**
+     * @param string $helpMessage
+     */
+    public function setHelpMessage($helpMessage): static
+    {
+        $this->isChanged('helpMessage', $helpMessage);
+        $this->helpMessage = $helpMessage;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getHelpMessage()
+    {
+        return $this->helpMessage;
+    }
+
+    /**
+     * @param bool $isCustom
+     */
+    public function setIsCustom($isCustom): static
+    {
+        $this->isCustom = $isCustom;
+
+        return $this;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getIsCustom()
+    {
+        return $this->isCustom;
+    }
+
+    /**
+     * Proxy function to getIsCustom().
+     *
+     * @return bool
+     */
+    public function isCustom()
+    {
+        return $this->isCustom;
+    }
+
+    public function setCustomParameters(array $customParameters): static
+    {
+        $this->customParameters = $customParameters;
+
+        return $this;
+    }
+
+    public function getCustomParameters(): array
+    {
+        return $this->customParameters;
+    }
+
+    public function getSessionId(): int|string|null
+    {
+        return $this->sessionId;
+    }
+
+    public function setSessionId(int|string|null $sessionId): void
+    {
+        $this->sessionId = $sessionId;
+    }
+
+    public function getSaveResult(): ?bool
+    {
+        return $this->saveResult;
+    }
+
+    public function setSaveResult(?bool $saveResult): void
+    {
+        $this->saveResult = $saveResult;
+    }
+
+    public function getIsAutoFill(): ?bool
+    {
+        return $this->isAutoFill;
+    }
+
+    public function setIsAutoFill(?bool $isAutoFill): void
+    {
+        $this->isAutoFill = $isAutoFill;
+    }
+
+    public function getShowWhenValueExists(): ?bool
+    {
+        return $this->showWhenValueExists;
+    }
+
+    public function setShowWhenValueExists(?bool $showWhenValueExists): void
+    {
+        $this->showWhenValueExists = $showWhenValueExists;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getShowAfterXSubmissions()
+    {
+        return $this->showAfterXSubmissions;
+    }
+
+    /**
+     * @param int $showAfterXSubmissions
+     */
+    public function setShowAfterXSubmissions($showAfterXSubmissions): void
+    {
+        $this->showAfterXSubmissions = $showAfterXSubmissions;
+    }
+
+    /**
+     * Decide if the field should be displayed based on thr progressive profiling conditions.
+     */
+    public function showForContact(?array $submissions = null, ?Lead $lead = null, ?Form $form = null, ?DisplayManager $displayManager = null): bool
+    {
+        // Always show in the kiosk mode
+        if (null !== $form && true === $form->getInKioskMode()) {
+            return true;
+        }
+
+        // Hide the field if there is the submission count limit and hide it until the limit is overcame
+        if (!$this->alwaysDisplay && $this->showAfterXSubmissions > 0 && null !== $submissions && $this->showAfterXSubmissions > count($submissions)) {
+            return false;
+        }
+
+        if (!$this->alwaysDisplay && false === $this->showWhenValueExists) {
+            // Hide the field if there is the value condition and if we already know the value for this field
+            if ($submissions) {
+                foreach ($submissions as $submission) {
+                    if (!empty($submission[$this->alias]) && !$this->isAutoFill) {
+                        return false;
+                    }
+                }
+            }
+
+            // Hide the field if the value is already known from the lead profile
+            if (null !== $lead
+                && $this->mappedField
+                && 'contact' === $this->mappedObject
+                && !empty($lead->getFieldValue($this->mappedField))
+                && !$this->isAutoFill
+            ) {
+                return false;
+            }
+        }
+
+        if ($displayManager && $displayManager->useProgressiveProfilingLimit()) {
+            if (!$displayManager->showForField($this)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Was field displayed.
+     *
+     * @param array<string, mixed> $data
+     */
+    public function showForConditionalField(array $data): bool
+    {
+        if (!$parentField = $this->findParentFieldInForm()) {
+            return true;
+        }
+
+        if (!isset($data[$parentField->getAlias() ?? ''])) {
+            return false;
+        }
+
+        $sendValues = $data[$parentField->getAlias() ?? ''];
+        if (!is_array($sendValues)) {
+            $sendValues = [$sendValues];
+        }
+
+        foreach ($sendValues as $value) {
+            // any value
+            if ('' !== $value && !empty($this->conditions['any'])) {
+                return true;
+            }
+
+            if ('notIn' === $this->conditions['expr']) {
+                // value not matched
+                if ('' !== $value && !in_array(InputHelper::clean($value), $this->conditions['values'])) {
+                    return true;
+                }
+            } elseif (in_array(InputHelper::clean($value), $this->conditions['values'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function isCaptchaType(): bool
+    {
+        return 'captcha' === $this->type;
+    }
+
+    public function isFileType(): bool
+    {
+        return 'file' === $this->type;
+    }
+
+    public function hasChoices(): bool
+    {
+        return 'checkboxgrp' === $this->type
+            || (array_key_exists('multiple', $this->properties) && 1 === $this->properties['multiple']);
+    }
+
+    public function isAlwaysDisplay(): ?bool
+    {
+        return $this->alwaysDisplay;
+    }
+
+    public function setAlwaysDisplay(?bool $alwaysDisplay): void
+    {
+        $this->alwaysDisplay = $alwaysDisplay;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function getConditions(): array
+    {
+        return $this->conditions;
+    }
+
+    /**
+     * @param array<string, mixed> $conditions
+     */
+    public function setConditions(array $conditions): static
+    {
+        $this->isChanged('conditions', $conditions);
+        $this->conditions = $conditions;
+
+        return $this;
+    }
+
+    /**
+     * @param string $parent
+     */
+    public function setParent($parent): static
+    {
+        $this->isChanged('parent', $parent);
+        $this->parent = $parent;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getParent()
+    {
+        return $this->parent;
+    }
+
+    private function findParentFieldInForm(): ?self
+    {
+        if (!$this->parent) {
+            return null;
+        }
+
+        $fields = $this->form->getFields();
+        foreach ($fields as $field) {
+            if (intval($field->getId()) === intval($this->parent)) {
+                return $field;
+            }
+        }
+
+        return null;
+    }
+
+    public function getMappedObject(): ?string
+    {
+        return $this->mappedObject;
+    }
+
+    public function setMappedObject(?string $mappedObject): void
+    {
+        $this->mappedObject = $mappedObject;
+    }
+
+    public function getMappedField(): ?string
+    {
+        return $this->mappedField;
+    }
+
+    public function setMappedField(?string $mappedField): void
+    {
+        $this->mappedField = $mappedField;
+    }
+
+    public function isAutoFillReadOnly(): bool
+    {
+        return $this->isAutoFill && $this->isReadOnly;
+    }
+
+    public function getFieldWidth(): string
+    {
+        return empty($this->fieldWidth) ? '100%' : $this->fieldWidth;
+    }
+
+    public function setFieldWidth(?string $fieldWidth): self
+    {
+        $this->isChanged('fieldWidth', $fieldWidth);
+        $this->fieldWidth = $fieldWidth;
+
+        return $this;
+    }
+
+    public function setIsReadOnly(?bool $isReadOnly): void
+    {
+        $this->isReadOnly = $isReadOnly ?? false;
+    }
+
+    public function getPermissionUser(): mixed
+    {
+        return $this->form?->getCreatedBy();
+    }
+}

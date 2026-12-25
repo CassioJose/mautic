@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\LeadBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+
+#[ORM\Entity(repositoryClass: CompanyLeadRepository::class)]
+#[ORM\Table(name: self::TABLE_NAME)]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+class CompanyLead
+{
+    public const string TABLE_NAME = 'companies_leads';
+
+    #[ORM\Id]
+    #[ORM\ManyToOne(targetEntity: Company::class)]
+    #[ORM\JoinColumn(name: 'company_id', nullable: false, onDelete: 'CASCADE')]
+    private \Mautic\LeadBundle\Entity\Company $company;
+
+    #[ORM\Id]
+    #[ORM\ManyToOne(targetEntity: Lead::class)]
+    #[ORM\JoinColumn(name: 'lead_id', nullable: false, onDelete: 'CASCADE')]
+    private Lead $lead;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_added', type: 'datetime')]
+    private $dateAdded;
+
+    #[ORM\Column(name: 'is_primary', type: 'boolean', nullable: true)]
+    private ?bool $primary = false;
+
+    /**
+     * @return \DateTimeInterface
+     */
+    public function getDateAdded()
+    {
+        return $this->dateAdded;
+    }
+
+    /**
+     * @param \DateTime $date
+     */
+    public function setDateAdded($date): void
+    {
+        $this->dateAdded = $date;
+    }
+
+    public function getLead(): Lead
+    {
+        return $this->lead;
+    }
+
+    public function setLead(Lead $lead): void
+    {
+        $this->lead = $lead;
+    }
+
+    public function getCompany(): Company
+    {
+        return $this->company;
+    }
+
+    public function getCompanies(): Company
+    {
+        return $this->company;
+    }
+
+    public function setCompany(Company $company): void
+    {
+        $this->company = $company;
+    }
+
+    public function setPrimary(?bool $primary): void
+    {
+        $this->primary = $primary;
+    }
+
+    public function getPrimary(): ?bool
+    {
+        return $this->primary;
+    }
+}

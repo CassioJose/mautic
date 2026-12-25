@@ -1,0 +1,114 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\PageBundle\Tests\Controller;
+
+use Mautic\CoreBundle\Test\MauticMysqlTestCase;
+use Mautic\LeadBundle\Entity\TagRepository;
+use Mautic\PageBundle\Entity\Page;
+use Mautic\UserBundle\Entity\UserRepository;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\HttpFoundation\Request;
+
+final class PublicControllerFunctionalTest extends MauticMysqlTestCase
+{
+    public function testTrackingImageAction(): void
+    {
+        $this->client->request(Request::METHOD_GET, '/mtracking.gif?url=http%3A%2F%2Fmautic.org');
+
+        $this->assertResponseStatusCodeSame(200);
+    }
+
+    #[DataProvider('xssPayloadsProvider')]
+    public function testContactTrackingTagsXss(string $payload, ?string $expectedSanitized): void
+    {
+        $this->logoutUser();
+
+        $page = new Page();
+        $page->setIsPublished(true);
+        $page->setTitle('XSS Test');
+        $page->setAlias('xss-test');
+        $page->setCustomHtml('xss-test');
+        $this->em->persist($page);
+        $this->em->flush();
+
+        $encodedPayload = urlencode($payload);
+        $this->client->request(Request::METHOD_GET, "/xss-test?tags={$encodedPayload}");
+        self::assertResponseIsSuccessful();
+
+        $tagRepository = $this->getService(TagRepository::class);
+        $tags          = $tagRepository->findAll();
+
+        if ($expectedSanitized) {
+            // Assert that a tag was created
+            $this->assertCount(1, $tags);
+
+            // Get the created tag
+            $tag = $tags[0];
+
+            // Assert that the tag name does not contain the malicious script
+            $this->assertStringNotContainsString('<script>', (string) $tag->getTag());
+            $this->assertStringNotContainsString('</script>', (string) $tag->getTag());
+
+            // Assert that the tag name has been properly sanitized
+            $this->assertEquals($expectedSanitized, $tag->getTag());
+        } else {
+            // Assert that a tag was NOT created
+            $this->assertCount(0, $tags);
+        }
+
+        // Check the response content to ensure no script is present
+        $content = $this->client->getResponse()->getContent();
+        $this->assertStringNotContainsString($payload, (string) $content);
+    }
+
+    /**
+     * @return \Iterator<string, array<int, (string|null)>>
+     */
+    public static function xssPayloadsProvider(): \Iterator
+    {
+        yield 'Basic script tag' => [
+            '<script>alert(1)</script>',
+            'alert(1)',
+        ];
+        yield 'On-event handler' => [
+            '<img src="x" onerror="alert(1)">',
+            null,
+        ];
+    }
+
+    public function testMtcEventCompanyXss(): void
+    {
+        $this->logoutUser();
+
+        $this->client->request(Request::METHOD_POST, '/mtc/event', [
+            'page_url' => 'https://example.com?Company=%3Cimg+src+onerror%3Dalert%28%27Company%27%29%3E',
+        ]);
+        $this->assertResponseIsSuccessful();
+
+        $this->loginUser($this->getService(UserRepository::class)->findOneBy(['username' => 'admin']));
+
+        $response = json_decode($this->client->getResponse()->getContent(), true);
+
+        $this->client->request(Request::METHOD_GET, sprintf('/s/contacts/view/%d', $response['id']));
+        $this->assertResponseIsSuccessful();
+        $content = $this->client->getResponse()->getContent();
+
+        $this->assertStringNotContainsString("<img src onerror=alert('Company')>", (string) $content);
+
+        $crawler = $this->client->request(Request::METHOD_GET, sprintf('/s/contacts/edit/%d', $response['id']));
+        $this->assertResponseIsSuccessful();
+        $content = $this->client->getResponse()->getContent();
+
+        $this->assertStringNotContainsString("<img src onerror=alert('Company')>", (string) $content);
+
+        $buttonCrawlerNode = $crawler->selectButton('Save & Close');
+        $this->assertCount(1, $buttonCrawlerNode, $crawler->html());
+        $form = $buttonCrawlerNode->form();
+        $this->client->submit($form);
+        $this->assertResponseIsSuccessful();
+        $content = $this->client->getResponse()->getContent();
+        $this->assertStringNotContainsString("<img src onerror=alert('Company')>", (string) $content);
+    }
+}

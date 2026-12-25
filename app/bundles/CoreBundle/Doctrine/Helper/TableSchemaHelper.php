@@ -1,0 +1,206 @@
+<?php
+
+namespace Mautic\CoreBundle\Doctrine\Helper;
+
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Connections\PrimaryReadReplicaConnection;
+use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
+use Doctrine\DBAL\Schema\AbstractSchemaManager;
+use Doctrine\DBAL\Schema\Schema;
+use Doctrine\DBAL\Schema\SchemaConfig;
+use Mautic\CoreBundle\Exception\SchemaException;
+
+/**
+ * Used to manipulate creation/removal of tables.
+ */
+final class TableSchemaHelper
+{
+    /**
+     * @var AbstractSchemaManager<AbstractMySQLPlatform>
+     */
+    private readonly AbstractSchemaManager $sm;
+
+    private ?Schema $schema = null;
+
+    /**
+     * @var string[]
+     */
+    private array $dropTables = [];
+
+    public function __construct(
+        private readonly Connection $db,
+        private readonly ?string $prefix,
+    ) {
+        $this->sm = $db->createSchemaManager();
+    }
+
+    /**
+     * @return AbstractSchemaManager<AbstractMySQLPlatform>
+     */
+    public function getSchemaManager(): AbstractSchemaManager
+    {
+        return $this->sm;
+    }
+
+    /**
+     * Add an array of tables to db.
+     *
+     * @throws SchemaException
+     */
+    public function addTables(array $tables): static
+    {
+        // ensure none of the tables exist before manipulating the schema
+        foreach ($tables as $table) {
+            if (empty($table['name'])) {
+                throw new SchemaException('Table is missing required name key.');
+            }
+
+            $this->checkTableExists($table['name'], true);
+        }
+
+        // now add the tables
+        foreach ($tables as $table) {
+            $this->addTable($table, false);
+        }
+
+        return $this;
+    }
+
+    /**
+     * Add a table to the db.
+     *
+     *                     ['name']    string (required) unique name of table; cannot already exist
+     *                     ['columns'] array  (optional) Array of columns to add in the format of
+     *                     array(
+     *                     array(
+     *                     'name'    => 'column_name', //required
+     *                     'type'    => 'string',  //optional, defaults to text
+     *                     'options' => array(...) //optional, column options
+     *                     ),
+     *                     ...
+     *                     )
+     *                     ['options'] array  (optional) Defining options for table
+     *                     array(
+     *                     'primaryKey' => array(),
+     *                     'uniqueIndex' => array()
+     *                     )
+     *
+     * @param array<string, mixed> $table
+     *
+     * @throws SchemaException
+     */
+    public function addTable(array $table, bool $checkExists = true, bool $dropExisting = false): static
+    {
+        if (empty($table['name'])) {
+            throw new SchemaException('Table is missing required name key.');
+        }
+
+        if ($checkExists || $dropExisting) {
+            $throwException = !$dropExisting;
+            if ($this->checkTableExists($table['name'], $throwException) && $dropExisting) {
+                $this->deleteTable($table['name']);
+            }
+        }
+
+        $options = $table['options'] ?? [];
+        $columns = $table['columns'] ?? [];
+
+        $newTable = $this->getSchema()->createTable($this->prefix.$table['name']);
+
+        if (!empty($columns)) {
+            // just to make sure a same name column is not added
+            $columnsAdded = [];
+            foreach ($columns as $column) {
+                if (empty($column['name'])) {
+                    throw new SchemaException('A column is missing required name key.');
+                }
+
+                if (!in_array($column['name'], $columnsAdded, true)) {
+                    $type       = $column['type'] ?? 'text';
+                    $colOptions = $column['options'] ?? [];
+
+                    $newTable->addColumn($column['name'], $type, $colOptions);
+                    $columnsAdded[] = $column['name'];
+                }
+            }
+        }
+
+        if (!empty($options)) {
+            foreach ($options as $option => $value) {
+                $func = ('uniqueIndex' == $option ? 'add' : 'set').ucfirst($option);
+                $newTable->{$func}($value);
+            }
+        }
+
+        return $this;
+    }
+
+    /**
+     * @throws SchemaException
+     */
+    public function deleteTable(string $table): static
+    {
+        if ($this->checkTableExists($table)) {
+            $this->dropTables[] = $table;
+        }
+
+        return $this;
+    }
+
+    public function executeChanges(): void
+    {
+        $platform = $this->db->getDatabasePlatform();
+
+        foreach ($this->dropTables as $t) {
+            $this->sm->dropTable($this->prefix.$t);
+        }
+
+        $sql = $this->getSchema()->toSql($platform);
+
+        foreach ($sql as $s) {
+            $this->db->executeStatement($s);
+        }
+
+        // reset schema
+        $this->schema     = new Schema([], [], $this->sm->createSchemaConfig());
+        $this->dropTables = [];
+    }
+
+    /**
+     * Determine if a table exists.
+     *
+     * @param string $table
+     *
+     * @throws SchemaException
+     */
+    public function checkTableExists($table, bool $throwException = false): bool
+    {
+        if ($this->sm->tablesExist([$this->prefix.$table])) {
+            if ($throwException) {
+                throw new SchemaException($this->prefix."{$table} already exists");
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private function getSchema(): Schema
+    {
+        if ($this->schema) {
+            return $this->schema;
+        }
+
+        if ($this->db instanceof PrimaryReadReplicaConnection) {
+            $params       = $this->db->getParams();
+            $schemaConfig = new SchemaConfig();
+            $schemaConfig->setName($params['master']['dbname']);
+            $this->schema = new Schema([], [], $schemaConfig);
+        } else {
+            $this->schema = new Schema([], [], $this->sm->createSchemaConfig());
+        }
+
+        return $this->schema;
+    }
+}

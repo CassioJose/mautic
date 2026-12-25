@@ -1,0 +1,112 @@
+{#
+  Variables
+    - items
+    - leadCounts
+    - page
+    - limit
+#}
+{# Check to see if the entire page should be displayed or just main content #}
+{% set isIndex = 'index' == tmpl ? true : false %}
+{% set tmpl = 'list' %}
+{% extends isIndex ? '@MauticCore/Default/content.html.twig' : '@MauticCore/Default/raw_output.html.twig' %}
+
+{% block mauticContent %}leadlist{% endblock %}
+
+{% block headerTitle %}{{ 'mautic.lead.list.header.index'|trans }}{% endblock %}
+
+{% block content %}
+  {% set listCommand = 'mautic.lead.lead.searchcommand.list'|trans %}
+
+  {% if isIndex %}
+    <div id="page-list-wrapper" class="{% if items|length > 0 or searchValue is not empty %}panel {% endif %}panel-default">
+      {{- include('@MauticCore/Helper/list_toolbar.html.twig', {
+        'searchValue': searchValue,
+        'searchPlaceholder': 'mautic.lead.list.search.placeholder',
+        'action': currentRoute,
+        'filters': filters|default([]),
+        'page_actions': {
+            'templateButtons': {'new': permissions[constant('Mautic\\LeadBundle\\Security\\Permissions\\LeadPermissions::LISTS_CREATE')]},
+            'routeBase': 'segment',
+            'langVar': 'lead.list',
+            'tooltip': 'mautic.lead.lead.segment.add.help',
+        },
+        'bulk_actions': {
+          'langVar': 'lead.list',
+          'routeBase': 'segment',
+          'templateButtons': {
+              'delete': permissions['lead:lists:deleteother'],
+          },
+        },
+        'quickFilters': {
+            'mautic.core.quick_filters.status': {
+                'conflictGroup': true,
+                'filters': [
+                    {
+                        'search': 'mautic.core.searchcommand.ispublished',
+                        'label': 'mautic.core.form.active',
+                        'tooltip': 'mautic.core.search.quickfilter.is_published',
+                        'icon': 'ri-check-line'
+                    },
+                    {
+                        'search': 'mautic.core.searchcommand.isunpublished',
+                        'label': 'mautic.core.form.inactive',
+                        'tooltip': 'mautic.core.search.quickfilter.is_unpublished',
+                        'icon': 'ri-close-line'
+                    }
+                ]
+            },
+            'mautic.core.quick_filters.ownership': {
+                'conflictGroup': true,
+                'filters': [
+                    {
+                        'search': 'mautic.core.searchcommand.ismine',
+                        'label': 'mautic.core.searchcommand.ismine.label',
+                        'tooltip': 'mautic.core.searchcommand.ismine.description',
+                        'icon': 'ri-user-line'
+                    }
+                ]
+            },
+            'mautic.lead.list.quick_filters.type': {
+                'conflictGroup': true,
+                'filters': [
+                    {
+                        'search': 'mautic.lead.list.searchcommand.dynamic',
+                        'label': 'mautic.lead.tag.dynamic_segment',
+                        'tooltip': 'mautic.lead.tag.dynamic_segment.tooltip',
+                        'icon': 'ri-filter-3-line'
+                    },
+                    {
+                        'search': 'mautic.lead.list.searchcommand.static',
+                        'label': 'mautic.lead.tag.static_segment',
+                        'tooltip': 'mautic.lead.tag.static_segment.tooltip',
+                        'icon': 'ri-user-add-line'
+                    }
+                ]
+            },
+            'mautic.core.quick_filters.others': {
+                'filters': [
+                    {
+                        'search': 'mautic.lead.list.searchcommand.ispreference',
+                        'label': 'mautic.lead.list.quickfilter.preference_center',
+                        'tooltip': 'mautic.lead.list.quickfilter.preference_center.tooltip',
+                        'icon': 'ri-checkbox-line'
+                    }
+                ]
+            }
+        },
+        'searchScopes': searchScopes|default([]),
+        'searchScopeHint': searchScopeHint|default(''),
+    }) -}}
+    <div class="page-list">
+  {% endif %}
+
+  {{ include('@MauticLead/List/_list.html.twig') }}
+
+  {% if isIndex %}
+        </div>
+    </div>
+    {{ include('@MauticCore/Modules/protip.html.twig', {
+      tip: random(['mautic.protip.segments.dynamic', 'mautic.protip.segments.test'])
+  }) }}
+  {% endif %}
+{% endblock %}

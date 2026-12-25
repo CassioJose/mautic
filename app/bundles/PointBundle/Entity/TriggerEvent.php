@@ -1,0 +1,288 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\PointBundle\Entity;
+
+use ApiPlatform\Metadata\ApiResource;
+use ApiPlatform\Metadata\Delete;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\GetCollection;
+use ApiPlatform\Metadata\Patch;
+use ApiPlatform\Metadata\Post;
+use ApiPlatform\Metadata\Put;
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\Common\Collections\Collection;
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\ApiBundle\Serializer\Driver\ApiMetadataDriver;
+use Mautic\CoreBundle\Entity\Attribute\OwnershipParent;
+use Mautic\CoreBundle\Entity\UuidInterface;
+use Mautic\CoreBundle\Entity\UuidTrait;
+use Symfony\Component\Serializer\Attribute\Groups;
+
+#[ORM\Entity(repositoryClass: TriggerEventRepository::class)]
+#[ORM\Table(name: 'point_trigger_events')]
+#[ORM\Index(name: 'trigger_type_search', columns: ['type'])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+#[ApiResource(
+    operations: [
+        new GetCollection(security: "is_granted('point:triggers:viewown')"),
+        new Post(security: "is_granted('point:triggers:create')"),
+        new Get(security: "is_granted('point:triggers:viewown', object)"),
+        new Put(security: "is_granted('point:triggers:editown', object)"),
+        new Patch(security: "is_granted('point:triggers:editother', object)"),
+        new Delete(security: "is_granted('point:triggers:deleteown', object)"),
+    ],
+    normalizationContext: [
+        'groups'                  => ['trigger_event:read'],
+        'swagger_definition_name' => 'Read',
+    ],
+    denormalizationContext: [
+        'groups'                  => ['trigger_event:write'],
+        'swagger_definition_name' => 'Write',
+    ]
+)]
+#[OwnershipParent(association: 'trigger')]
+class TriggerEvent implements UuidInterface
+{
+    use UuidTrait;
+
+    /**
+     * @var int|null
+     */
+    #[Groups(['trigger_event:read'])]
+    #[ORM\Id]
+    #[ORM\Column(type: 'integer', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    /**
+     * @var string
+     */
+    #[Groups(['trigger_event:read', 'trigger_event:write'])]
+    #[ORM\Column(type: 'string', length: 191)]
+    private $name;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['trigger_event:read', 'trigger_event:write'])]
+    #[ORM\Column(type: 'text', nullable: true)]
+    private $description;
+
+    /**
+     * @var string
+     */
+    #[Groups(['trigger_event:read', 'trigger_event:write'])]
+    #[ORM\Column(type: 'string', length: 50)]
+    private $type;
+
+    /**
+     * @var int
+     */
+    #[Groups(['trigger_event:read', 'trigger_event:write'])]
+    #[ORM\Column(name: 'action_order', type: 'integer')]
+    private $order = 0;
+
+    /**
+     * @var array
+     */
+    #[Groups(['trigger_event:read', 'trigger_event:write'])]
+    #[ORM\Column(type: 'array')]
+    private $properties = [];
+
+    /**
+     * @var Trigger
+     */
+    #[Groups(['trigger_event:read', 'trigger_event:write'])]
+    #[ORM\ManyToOne(targetEntity: Trigger::class, inversedBy: 'events')]
+    #[ORM\JoinColumn(name: 'trigger_id', nullable: false, onDelete: 'CASCADE')]
+    private $trigger;
+
+    /**
+     * @var ArrayCollection<int,LeadTriggerLog>
+     */
+    #[ORM\OneToMany(targetEntity: LeadTriggerLog::class, mappedBy: 'event', cascade: ['persist', 'remove'], fetch: 'EXTRA_LAZY')]
+    private $log;
+
+    private ?array $changes = null;
+
+    public function __clone(): void
+    {
+        $this->id = null;
+    }
+
+    public function __construct()
+    {
+        $this->log = new ArrayCollection();
+    }
+
+    /**
+     * Prepares the metadata for API usage.
+     */
+    public static function loadApiMetadata(ApiMetadataDriver $metadata): void
+    {
+        $metadata->setGroupPrefix('trigger')
+            ->addProperties(
+                [
+                    'id',
+                    'name',
+                    'description',
+                    'type',
+                    'order',
+                    'properties',
+                ]
+            )
+            ->build();
+    }
+
+    private function isChanged(string $prop, mixed $val): void
+    {
+        if ($this->{$prop} != $val) {
+            $this->changes[$prop] = [$this->{$prop}, $val];
+        }
+    }
+
+    public function getChanges(): ?array
+    {
+        return $this->changes;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getId()
+    {
+        return $this->id;
+    }
+
+    /**
+     * @param int $order
+     */
+    public function setOrder($order): static
+    {
+        $this->isChanged('order', $order);
+
+        $this->order = $order;
+
+        return $this;
+    }
+
+    /**
+     * @return int
+     */
+    public function getOrder()
+    {
+        return $this->order;
+    }
+
+    public function setProperties(array $properties): static
+    {
+        $this->isChanged('properties', $properties);
+
+        $this->properties = $properties;
+
+        return $this;
+    }
+
+    public function getProperties(): array
+    {
+        return $this->properties;
+    }
+
+    public function setTrigger(Trigger $trigger): static
+    {
+        $this->trigger = $trigger;
+
+        return $this;
+    }
+
+    /**
+     * @return Trigger|null
+     */
+    public function getTrigger()
+    {
+        return $this->trigger;
+    }
+
+    public function setType(string $type): static
+    {
+        $this->isChanged('type', $type);
+        $this->type = $type;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getType()
+    {
+        return $this->type;
+    }
+
+    public function convertToArray(): array
+    {
+        return get_object_vars($this);
+    }
+
+    /**
+     * @param string $description
+     */
+    public function setDescription($description): static
+    {
+        $this->isChanged('description', $description);
+        $this->description = $description;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getDescription()
+    {
+        return $this->description;
+    }
+
+    public function setName(string $name): static
+    {
+        $this->isChanged('name', $name);
+        $this->name = $name;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getName()
+    {
+        return $this->name;
+    }
+
+    public function addLog(LeadTriggerLog $log): static
+    {
+        $this->log[] = $log;
+
+        return $this;
+    }
+
+    public function removeLog(LeadTriggerLog $log): void
+    {
+        $this->log->removeElement($log);
+    }
+
+    /**
+     * @return Collection<int, LeadTriggerLog>
+     */
+    public function getLog(): Collection
+    {
+        return $this->log;
+    }
+
+    public function getPermissionUser(): mixed
+    {
+        return $this->trigger->getCreatedBy();
+    }
+}

@@ -1,0 +1,740 @@
+<?php
+
+namespace Mautic\ApiBundle\Controller;
+
+use Doctrine\ORM\Tools\Pagination\Paginator;
+use Doctrine\Persistence\ManagerRegistry;
+use FOS\RestBundle\Controller\AbstractFOSRestController;
+use FOS\RestBundle\View\View;
+use JMS\Serializer\Exclusion\ExclusionStrategyInterface;
+use Mautic\ApiBundle\Event\ApiInitializeEvent;
+use Mautic\ApiBundle\Event\PostSerializationContextEvent;
+use Mautic\ApiBundle\Event\PreSerializationContextEvent;
+use Mautic\ApiBundle\Helper\BatchIdToEntityHelper;
+use Mautic\ApiBundle\Helper\EntityResultHelper;
+use Mautic\ApiBundle\Serializer\Exclusion\ParentChildrenExclusionStrategy;
+use Mautic\ApiBundle\Serializer\Exclusion\PublishDetailsExclusionStrategy;
+use Mautic\CoreBundle\Controller\FormErrorMessagesTrait;
+use Mautic\CoreBundle\Controller\MauticController;
+use Mautic\CoreBundle\Entity\FormEntity;
+use Mautic\CoreBundle\Factory\ModelFactory;
+use Mautic\CoreBundle\Form\RequestTrait;
+use Mautic\CoreBundle\Helper\AppVersion;
+use Mautic\CoreBundle\Helper\CoreParametersHelper;
+use Mautic\CoreBundle\Helper\InputHelper;
+use Mautic\CoreBundle\Helper\UserHelper;
+use Mautic\CoreBundle\Model\AbstractCommonModel;
+use Mautic\CoreBundle\Model\MauticModelInterface;
+use Mautic\CoreBundle\Security\Exception\PermissionException;
+use Mautic\CoreBundle\Security\Permissions\CorePermissions;
+use Mautic\CoreBundle\Translation\Translator;
+use Mautic\UserBundle\Entity\User;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * @template TEntity of object
+ */
+class FetchCommonApiController extends AbstractFOSRestController implements MauticController
+{
+    use RequestTrait;
+    use FormErrorMessagesTrait;
+
+    /**
+     * If set to true, serializer will not return null values.
+     */
+    protected bool $customSelectRequested = false;
+
+    /**
+     * Class for the entity.
+     *
+     * @var string|class-string<TEntity>
+     */
+    protected string $entityClass = '';
+
+    /**
+     * Key to return for entity lists.
+     */
+    protected string $entityNameMulti;
+
+    /**
+     * Key to return for a single entity.
+     */
+    protected string $entityNameOne;
+
+    /**
+     * Custom JMS strategies to add to the view's context.
+     *
+     * @var array<int, ExclusionStrategyInterface>
+     */
+    protected array $exclusionStrategies = [];
+
+    /**
+     * Pass to the model's getEntities() method.
+     *
+     * @var array<mixed>
+     */
+    protected array $extraGetEntitiesArguments = [];
+
+    protected bool $inBatchMode = false;
+
+    /**
+     * Used to set default filters for entity lists such as restricting to owning user.
+     *
+     * @var array<array<string, mixed>>
+     */
+    protected array $listFilters = [];
+
+    /**
+     * Model object for processing the entity.
+     *
+     * @var AbstractCommonModel<TEntity>|null
+     */
+    protected $model;
+
+    /**
+     * The level parent/children should stop loading if applicable.
+     */
+    protected int $parentChildrenLevelDepth = 3;
+
+    /**
+     * Permission base for the entity such as page:pages.
+     */
+    protected ?string $permissionBase = null;
+
+    /**
+     * @var array<int, string>
+     */
+    protected array $serializerGroups = [];
+
+    /**
+     * @param ModelFactory<TEntity> $modelFactory
+     */
+    public function __construct(
+        protected CorePermissions $security,
+        protected Translator $translator,
+        protected EntityResultHelper $entityResultHelper,
+        private readonly AppVersion $appVersion,
+        private readonly RequestStack $requestStack,
+        protected ManagerRegistry $doctrine,
+        protected ModelFactory $modelFactory,
+        protected EventDispatcherInterface $dispatcher,
+        protected CoreParametersHelper $coreParametersHelper,
+    ) {
+        if (null !== $this->model && !$this->permissionBase && method_exists($this->model, 'getPermissionBase')) {
+            $this->permissionBase = $this->model->getPermissionBase();
+        }
+
+        $event = new ApiInitializeEvent(
+            $this->entityClass,
+            $this->serializerGroups,
+            $this->exclusionStrategies,
+        );
+        $this->dispatcher->dispatch($event);
+
+        $this->serializerGroups    = $event->getSerializerGroups();
+        $this->exclusionStrategies = $event->getExclusionStrategies();
+    }
+
+    /**
+     * Obtains a list of entities as defined by the API URL.
+     */
+    public function getEntitiesAction(Request $request, UserHelper $userHelper): Response
+    {
+        $repo          = $this->model->getRepository();
+        $tableAlias    = $repo->getTableAlias();
+        $publishedOnly = $request->attributes->all()['published'] ?? $request->query->all()['published'] ?? $request->request->all()['published'] ?? 0;
+        $minimal       = $request->attributes->all()['minimal'] ?? $request->query->all()['minimal'] ?? $request->request->all()['minimal'] ?? 0;
+        try {
+            if (!$this->security->isGranted($this->permissionBase.':view')) {
+                return $this->accessDenied();
+            }
+        } catch (PermissionException $permissionException) {
+            return $this->accessDenied($permissionException->getMessage());
+        }
+
+        if ($this->security->checkPermissionExists($this->permissionBase.':viewother')
+            && !$this->security->isGranted($this->permissionBase.':viewother')
+            && null !== $user = $userHelper->getUser()
+        ) {
+            $this->listFilters = array_merge($this->listFilters, $this->getOwnEntityListFilters($tableAlias, $user));
+        }
+
+        if ($publishedOnly) {
+            $this->listFilters[] = [
+                'column' => $tableAlias.'.isPublished',
+                'expr'   => 'eq',
+                'value'  => true,
+            ];
+        }
+
+        if ($minimal) {
+            if (isset($this->serializerGroups[0])) {
+                $this->serializerGroups[0] = str_replace('Details', 'List', $this->serializerGroups[0]);
+            }
+        }
+
+        /** @var int $defaultPagelimit */
+        $defaultPagelimit = $this->coreParametersHelper->get('default_pagelimit');
+        $args = array_merge(
+            [
+                'start'  => $request->query->get('start', 0),
+                'limit'  => $request->query->get('limit', $defaultPagelimit),
+                'filter' => [
+                    'string' => $request->query->get('search', ''),
+                    'force'  => $this->listFilters,
+                ],
+                'orderBy'        => $this->addAliasIfNotPresent($request->query->get('orderBy', ''), $tableAlias),
+                'orderByDir'     => $request->query->get('orderByDir', 'ASC'),
+                'withTotalCount' => true, // for repositories that break free of Paginator
+            ],
+            $this->extraGetEntitiesArguments
+        );
+
+        if ($select = InputHelper::cleanArray($request->query->all()['select'] ?? $request->request->all()['select'] ?? [])) {
+            $args['select']              = $select;
+            $this->customSelectRequested = true;
+        }
+
+        if ($where = $this->getWhereFromRequest($request)) {
+            $args['filter']['where'] = $where;
+        }
+
+        if ($order = $this->getOrderFromRequest($request)) {
+            $args['filter']['order'] = $order;
+        }
+
+        if ($totalCountTtl = $this->getTotalCountTtl()) {
+            $args['totalCountTtl'] = $totalCountTtl;
+        }
+
+        $results = $this->model->getEntities($args);
+
+        [$entities, $totalCount] = $this->prepareEntitiesForView($results);
+
+        $view = $this->view(
+            [
+                'total'                => $totalCount,
+                $this->entityNameMulti => $entities,
+            ],
+            Response::HTTP_OK
+        );
+        $this->setSerializationContext($view);
+
+        return $this->handleView($view);
+    }
+
+    /**
+     * Sanitizes and returns an array of where statements from the request.
+     *
+     * @return array<mixed>
+     */
+    protected function getWhereFromRequest(Request $request): array
+    {
+        $where = $request->query->all()['where'] ?? [];
+
+        $this->sanitizeWhereClauseArrayFromRequest($where);
+
+        return $where;
+    }
+
+    /**
+     * Sanitizes and returns an array of ORDER statements from the request.
+     *
+     * @return array<mixed>
+     */
+    protected function getOrderFromRequest(Request $request): array
+    {
+        return InputHelper::cleanArray($request->query->all()['order'] ?? []);
+    }
+
+    /**
+     * Adds the repository alias to the column name if it doesn't exist.
+     *
+     * @return string column name with alias prefix
+     */
+    protected function addAliasIfNotPresent(string $columns, string $alias): string
+    {
+        if (!$columns) {
+            return $columns;
+        }
+
+        $columns = explode(',', trim($columns));
+        $prefix  = $alias.'.';
+
+        array_walk(
+            $columns,
+            function (&$column, $key, $prefix): void {
+                $column = trim($column);
+                if (1 === count(explode('.', $column))) {
+                    $column = $prefix.$column;
+                }
+            },
+            $prefix
+        );
+
+        return implode(',', $columns);
+    }
+
+    /**
+     * Obtains a specific entity as defined by the API URL.
+     *
+     * @param int $id Entity ID
+     */
+    public function getEntityAction(Request $request, $id): Response
+    {
+        $args = [];
+        if ($select = InputHelper::cleanArray($request->attributes->all()['select'] ?? $request->query->all()['select'] ?? $request->request->all()['select'] ?? [])) {
+            $args['select']              = $select;
+            $this->customSelectRequested = true;
+        }
+
+        if ([] !== $args) {
+            $args['id'] = $id;
+            $entity     = $this->model->getEntity($args);
+        } else {
+            $entity = $this->model->getEntity($id);
+        }
+
+        if (!$entity instanceof $this->entityClass) {
+            return $this->notFound();
+        }
+
+        if (!$this->checkEntityAccess($entity)) {
+            return $this->accessDenied();
+        }
+
+        $this->preSerializeEntity($entity);
+        $view = $this->view([$this->entityNameOne => $entity], Response::HTTP_OK);
+        $this->setSerializationContext($view);
+
+        return $this->handleView($view);
+    }
+
+    /**
+     * Creates new entity from provided params.
+     *
+     * @param array<mixed> $params
+     *
+     * @return object
+     */
+    protected function getNewEntity(array $params)
+    {
+        return $this->model->getEntity();
+    }
+
+    protected function getCurrentRequest(): Request
+    {
+        $request = $this->requestStack->getCurrentRequest();
+
+        if (null === $request) {
+            throw new \RuntimeException('Request is not set.');
+        }
+
+        return $request;
+    }
+
+    /**
+     * Alias for notFound method. It's used in the LeadAccessTrait.
+     *
+     * @param array<mixed> $args
+     */
+    protected function postActionRedirect(array $args = []): Response
+    {
+        return $this->notFound('mautic.contact.error.notfound');
+    }
+
+    /**
+     * Returns a 403 Access Denied.
+     */
+    protected function accessDenied(string $msg = 'mautic.core.error.accessdenied'): Response
+    {
+        return $this->returnError($msg, Response::HTTP_FORBIDDEN);
+    }
+
+    protected function addExclusionStrategy(ExclusionStrategyInterface $strategy): void
+    {
+        $this->exclusionStrategies[] = $strategy;
+    }
+
+    /**
+     * Returns a 400 Bad Request.
+     */
+    protected function badRequest(string $msg = 'mautic.core.error.badrequest'): Response
+    {
+        return $this->returnError($msg, Response::HTTP_BAD_REQUEST);
+    }
+
+    /**
+     * Checks if user has permission to access retrieved entity.
+     *
+     * @param FormEntity|null $entity
+     * @param string       $action view|create|edit|publish|delete
+     */
+    protected function checkEntityAccess(?object $entity, string $action = 'view'): bool|Response
+    {
+        $ownPerm   = "{$this->permissionBase}:{$action}own";
+        $otherPerm = "{$this->permissionBase}:{$action}other";
+
+        if ('publish' === $action) {
+            return $this->security->hasPublishAccessForEntity($entity, $ownPerm, $otherPerm);
+        }
+
+        if ('create' !== $action && is_object($entity) && method_exists($entity, 'getCreatedBy')) {
+            $owner = (method_exists($entity, 'getPermissionUser')) ? $entity->getPermissionUser() : $entity->getCreatedBy();
+
+            return $this->security->hasEntityAccess($ownPerm, $otherPerm, $owner);
+        }
+
+        try {
+            return $this->security->isGranted("{$this->permissionBase}:{$action}");
+        } catch (PermissionException $permissionException) {
+            return $this->accessDenied($permissionException->getMessage());
+        }
+    }
+
+    /**
+     * @param mixed[]                   $parameters
+     * @param mixed[]                   $errors
+     *
+     * @return array<TEntity|null>
+     */
+    protected function getBatchEntities(array $parameters, array &$errors, bool $prepareForSerialization = false, string $requestIdColumn = 'id', ?MauticModelInterface $model = null, bool $returnWithOriginalKeys = true): array
+    {
+        $idHelper = new BatchIdToEntityHelper($parameters, $requestIdColumn);
+
+        if (!$idHelper->hasIds()) {
+            return [];
+        }
+
+        /** @var AbstractCommonModel<TEntity> $model */
+        $model    = $model ?: $this->model;
+
+        /** @var TEntity[] $entities */
+        $entities = $model->getEntities(
+            [
+                'filter' => [
+                    'force' => [
+                        [
+                            'column' => $model->getRepository()->getTableAlias().'.id',
+                            'expr'   => 'in',
+                            'value'  => $idHelper->getIds(),
+                        ],
+                    ],
+                ],
+                'ignore_paginator' => true,
+            ]
+        );
+        // It must be associative because the order of entities has changed
+        $idHelper->setIsAssociative(true);
+
+        [$entities, $total] = $prepareForSerialization ?
+            $this->prepareEntitiesForView($entities) :
+            $this->prepareEntityResultsToArray($entities);
+
+        // Set errors
+        if ($idHelper->hasErrors()) {
+            foreach ($idHelper->getErrors() as $key => $error) {
+                $this->setBatchError($key, $error, Response::HTTP_BAD_REQUEST, $errors);
+            }
+        }
+
+        // Return the response with matching keys from the request
+        if ($returnWithOriginalKeys) {
+            if ($entities instanceof \ArrayObject) {
+                $entities = $entities->getArrayCopy();
+            }
+
+            return $idHelper->orderByOriginalKey($entities);
+        }
+
+        // Return the response with IDs as keys (default behavior)
+        $return = [];
+        foreach ($entities as $entity) {
+            /** @var TEntity $entity */
+            $return[$entity->getId()] = $entity;
+        }
+
+        return $return;
+    }
+
+    /**
+     * Get the default properties of an entity and parents.
+     *
+     * @param TEntity $entity
+     *
+     * @return array<mixed>
+     */
+    protected function getEntityDefaultProperties(object $entity): array
+    {
+        $class         = $entity::class;
+        $chain         = array_reverse(class_parents($entity), true) + [$class => $class];
+        $defaultValues = [];
+
+        foreach ($chain as $class) {
+            $defaultValues += new \ReflectionClass($class)->getDefaultProperties();
+        }
+
+        // These are the mapped columns, whether mapped by attributes or loadMetadata()
+        $fields = $this->doctrine->getManager()->getClassMetadata($entity::class)->getFieldNames();
+
+        // Merge values in with $fields
+        $properties = [];
+        foreach ($fields as $field) {
+            $properties[$field] = $defaultValues[$field] ?? null;
+        }
+
+        return $properties;
+    }
+
+    /**
+     * Append options to the form.
+     *
+     * @return array<string, mixed>
+     */
+    protected function getEntityFormOptions(): array
+    {
+        return [];
+    }
+
+    /**
+     * Get a model instance from the service container.
+     */
+    protected function getModel(string $modelNameKey): AbstractCommonModel
+    {
+        return $this->modelFactory->getModel($modelNameKey);
+    }
+
+    /**
+     * Returns a 404 Not Found.
+     */
+    protected function notFound(string $msg = 'mautic.core.error.notfound'): Response
+    {
+        return $this->returnError($msg, Response::HTTP_NOT_FOUND);
+    }
+
+    /**
+     * Gives child controllers opportunity to analyze and do whatever to an entity before going through serializer.
+     *
+     * @param TEntity $entity
+     */
+    protected function preSerializeEntity(object $entity, string $action = 'view'): void
+    {
+    }
+
+    /**
+     * Prepares entities returned from repository getEntities().
+     *
+     * @param array<mixed>|Paginator<TEntity> $results
+     *
+     * @return array{0: array<TEntity>|\ArrayObject<int, TEntity>, 1: int}
+     */
+    protected function prepareEntitiesForView(iterable $results): array
+    {
+        return $this->prepareEntityResultsToArray(
+            $results,
+            function (object $entity): void {
+                $this->preSerializeEntity($entity);
+            }
+        );
+    }
+
+    /**
+     * @param array<mixed>|Paginator<TEntity> $results
+     * @param callable|null                   $callback
+     *
+     * @return array{0: array<TEntity>|\ArrayObject<int, TEntity>, 1: int}
+     */
+    protected function prepareEntityResultsToArray(iterable $results, $callback = null): array
+    {
+        if (is_array($results) && isset($results['count'])) {
+            $totalCount = $results['count'];
+            $results    = $results['results'];
+        } else {
+            $totalCount = count($results);
+        }
+
+        $entities = $this->entityResultHelper->getArray($results, $callback);
+
+        return [$entities, $totalCount];
+    }
+
+    /**
+     * @param array<mixed> $details
+     *
+     * @return Response|array<string, array<mixed>|int|string|null>
+     */
+    protected function returnError(string $msg, int $code = Response::HTTP_INTERNAL_SERVER_ERROR, array $details = []): Response|array
+    {
+        if ($this->translator->hasId($msg, 'flashes')) {
+            $msg = $this->translator->trans($msg, [], 'flashes');
+        } elseif ($this->translator->hasId($msg, 'messages')) {
+            $msg = $this->translator->trans($msg, [], 'messages');
+        }
+
+        $error = [
+            'code'    => $code,
+            'message' => $msg,
+            'details' => $details,
+            'type'    => null,
+        ];
+
+        if ($this->inBatchMode) {
+            return $error;
+        }
+
+        $view = $this->view(
+            [
+                'errors' => [
+                    $error,
+                ],
+            ],
+            $code
+        );
+
+        return $this->handleView($view);
+    }
+
+    /**
+     * @param array<mixed> $where
+     */
+    protected function sanitizeWhereClauseArrayFromRequest(array &$where): void
+    {
+        foreach ($where as $key => $statement) {
+            if (isset($statement['internal'])) {
+                unset($where[$key]);
+            } elseif (in_array($statement['expr'], ['andX', 'orX'])) {
+                $this->sanitizeWhereClauseArrayFromRequest($where[$key]['val']);
+            }
+        }
+    }
+
+    /**
+     * @param array<int|string, array<string|int>> $errors
+     * @param TEntity|null                         $entity
+     * @param array<TEntity|null>                  $entities
+     */
+    protected function setBatchError(int|string $key, string $msg, int $code, array &$errors, array &$entities = [], ?object $entity = null): void
+    {
+        unset($entities[$key]);
+        if ($entity) {
+            $this->doctrine->getManager()->detach($entity);
+        }
+
+        $errors[$key] = [
+            'message' => $this->translator->hasId($msg, 'flashes') ? $this->translator->trans($msg, [], 'flashes') : $msg,
+            'code'    => $code,
+            'type'    => 'api',
+        ];
+    }
+
+    /**
+     * Set serialization groups and exclusion strategies.
+     */
+    protected function setSerializationContext(View $view): void
+    {
+        $context = $view->getContext();
+
+        if ($this->dispatcher->hasListeners(PreSerializationContextEvent::class)) {
+            $apiSerializationContextEvent = new PreSerializationContextEvent($context, $this->getCurrentRequest());
+            $this->dispatcher->dispatch($apiSerializationContextEvent);
+            $context = $apiSerializationContextEvent->getContext();
+        }
+
+        if ([] !== $this->serializerGroups) {
+            $context->setGroups($this->serializerGroups);
+        }
+
+        // Only include FormEntity properties for the top level entity and not the associated entities
+        $context->addExclusionStrategy(
+            new PublishDetailsExclusionStrategy()
+        );
+
+        // Only include first level of children/parents
+        if ($this->parentChildrenLevelDepth) {
+            $context->addExclusionStrategy(
+                new ParentChildrenExclusionStrategy($this->parentChildrenLevelDepth)
+            );
+        }
+
+        // Add custom exclusion strategies
+        foreach ($this->exclusionStrategies as $strategy) {
+            $context->addExclusionStrategy($strategy);
+        }
+
+        // Include null values if a custom select has not been given
+        if (!$this->customSelectRequested) {
+            $context->setSerializeNull(true);
+        }
+
+        if ($this->dispatcher->hasListeners(PostSerializationContextEvent::class)) {
+            $apiSerializationContextEvent = new PostSerializationContextEvent($context, $this->getCurrentRequest());
+            $this->dispatcher->dispatch($apiSerializationContextEvent);
+            $context = $apiSerializationContextEvent->getContext();
+        }
+
+        $view->setContext($context);
+    }
+
+    /**
+     * @param array<mixed> $parameters
+     *
+     * @return array<string, array<mixed>|int|string|null>|true|Response
+     */
+    protected function validateBatchPayload(array $parameters): Response|array|true
+    {
+        $batchLimit = (int) $this->coreParametersHelper->get('api_batch_max_limit', 200);
+        if (count($parameters) > $batchLimit) {
+            return $this->returnError($this->translator->trans('mautic.api.call.batch_exception', ['%limit%' => $batchLimit]), Response::HTTP_BAD_REQUEST);
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<string, string|int> $headers
+     */
+    protected function view(mixed $data = null, ?int $statusCode = null, array $headers = []): View
+    {
+        if ($data instanceof Paginator) {
+            // Get iterator out of Paginator class so that the entities are properly serialized by the serializer
+            $data = iterator_to_array($data->getIterator(), true);
+        }
+
+        $headers['Mautic-Version'] = $this->appVersion->getVersion();
+
+        return parent::view($data, $statusCode, $headers);
+    }
+
+    protected function getTotalCountTtl(): ?int
+    {
+        return null;
+    }
+
+    /**
+     * Returns filters for users who may only view their own entities.
+     *
+     * Child controllers can override this when "own" is not equivalent to "created by".
+     *
+     * @return array<int, array{
+     *     column?: string,
+     *     expr?: string,
+     *     value?: int|null,
+     *     group?: array<int, array<int, array{
+     *         column: string,
+     *         expr: string,
+     *         value?: int|null,
+     *     }>>,
+     * }>
+     */
+    protected function getOwnEntityListFilters(string $tableAlias, User $user): array
+    {
+        return [[
+            'column' => $tableAlias.'.createdBy',
+            'expr'   => 'eq',
+            'value'  => $user->getId(),
+        ]];
+    }
+}

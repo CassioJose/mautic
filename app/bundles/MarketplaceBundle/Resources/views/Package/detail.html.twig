@@ -1,0 +1,294 @@
+{% extends '@MauticCore/Default/content.html.twig' %}
+{% block headerTitle %}{% endblock %}
+
+{% set latestVersion = packageDetail.versions.findLatestStableVersionPackage() %}
+
+{% if not latestVersion %}
+    {% set latestVersion = packageDetail.versions.findLatestVersionPackage() %}
+{% endif %}
+
+{% block preHeader %}
+    {% include '@MauticCore/Helper/button.html.twig' with {
+        buttons: [
+            {
+                label: 'mautic.core.close_back'|trans({'%target%': 'mautic.marketplace.marketplace'|trans}),
+                size: 'xs',
+                variant: 'tertiary',
+                icon: 'ri-arrow-left-line',
+                href: path(constant('Mautic\\MarketplaceBundle\\Service\\RouteProvider::ROUTE_LIST')),
+                attributes: {
+                    'data-toggle': 'ajax',
+                    'class': 'btn-back mb-24'
+                }
+            }
+        ]
+    } %}
+{% endblock %}
+
+{% block actions %}
+{% set buttons = {} %}
+
+ {% if latestVersion and latestVersion.issues %}
+ {% set buttons = buttons|merge({0: {
+     'attr' : {
+         'href'        : latestVersion.issues,
+         'target'      : '_blank',
+         'rel'         : 'noopener noreferrer',
+         'data-toggle' : '',
+         'class'       : 'btn btn-tertiary btn-nospin',
+     },
+     'btnText'   : 'marketplace.package.issue.tracker'|trans,
+     'iconClass' : 'ri-question-mark',
+     'primary'   : false,
+ }}) %}
+{% endif %}
+
+{% set buttons = buttons|merge([{
+    'attr': {
+        'id': 'ratePackage',
+        'href': marketplaceWebsiteUrl ~ '/package/' ~ packageDetail.packageBase.getVendorName() ~ '/' ~ packageDetail.packageBase.getPackageName(),
+        'target': '_blank',
+        'rel': 'noopener noreferrer',
+        'data-toggle': '',
+        'class': 'btn btn-primary btn-nospin',
+    },
+    'btnText': 'mautic.marketplace.rate.package'|trans,
+    'iconClass': 'ri-star-line',
+    'primary': true,
+}]) %}
+
+{% if latestVersion and latestVersion.wiki %}
+ {% set buttons = buttons|merge({0:{
+     'attr' : {
+         'href'        : latestVersion.wiki,
+         'target'      : '_blank',
+         'rel'         : 'noopener noreferrer',
+         'data-toggle' : '',
+         'class'       : 'btn btn-tertiary btn-nospin',
+     },
+     'btnText'   : 'marketplace.package.wiki'|trans,
+     'iconClass' : 'ri-book-line',
+     'primary'   : false,
+ }}) %}
+{% endif %}
+
+{% set isResource = packageDetail.packageBase.type == 'mautic-resource' %}
+{% set canInstall = security.isGranted(constant('Mautic\\MarketplaceBundle\\Security\\Permissions\\MarketplacePermissions::CAN_INSTALL_PACKAGES')) %}
+{% set canRemove = security.isGranted(constant('Mautic\\MarketplaceBundle\\Security\\Permissions\\MarketplacePermissions::CAN_REMOVE_PACKAGES')) %}
+
+{% if canInstall and not isInstalled and (isComposerEnabled or isResource) %}
+    {% set installRoute = path(constant('Mautic\\MarketplaceBundle\\Service\\RouteProvider::ROUTE_INSTALL'),
+        {
+            'vendor' : packageDetail.packageBase.getVendorName(),
+            'package' : packageDetail.packageBase.getPackageName(),
+        }
+    ) %}
+
+    {% set buttons = buttons|merge({0:{
+        'attr' : {
+            'data-toggle' : 'ajaxmodal',
+            'data-target' : '#InstallationInProgressModal',
+            'href'        : installRoute,
+        },
+        'btnText'   : 'marketplace.package.install'|trans,
+        'iconClass' : 'ri-download-line',
+        'primary'   : true,
+    }}) %}
+
+{% elseif canRemove and isInstalled and (isComposerEnabled or isResource) %}
+    {% set removeRoute = path(constant('Mautic\\MarketplaceBundle\\Service\\RouteProvider::ROUTE_REMOVE'),
+        {'vendor' : packageDetail.packageBase.getVendorName(),
+        'package' : packageDetail.packageBase.getPackageName(),
+        }) %}
+
+    {% set buttons = buttons|merge({ 0: {
+        'attr' : {
+            'data-toggle' : 'ajaxmodal',
+            'data-target' :'#RemovalInProgressModal',
+            'href'        : removeRoute,
+    },
+        'btnText'   : 'marketplace.package.remove'|trans,
+        'iconClass' : 'ri-delete-bin-line',
+        'primary'   : true,
+    }}) %}
+{% endif %}
+    {{- include('@MauticCore/Helper/page_actions.html.twig', {
+        'customButtons' : buttons
+    }) -}}
+{% endblock %}
+
+{% block content %}
+<div class="col-md-9">
+    {% set packageType = packageDetail.packageBase.type %}
+    {% set typeLabel = {
+        'mautic-plugin': 'marketplace.package.type.plugin',
+        'mautic-theme': 'marketplace.package.type.theme',
+        'mautic-resource': 'marketplace.package.type.resource',
+    }[packageType] ?? 'marketplace.package.type.other' %}
+    {% include '@MauticCore/Components/lead-space.html.twig' with {
+        variant: 'short',
+        headingTag: 'h1',
+        translateHeading: false,
+        heading: latestVersion.displayName|default(packageDetail.packageBase.getHumanPackageName()),
+        tags: [{type: 'read-only', color: 'gray', label: typeLabel|trans}],
+        media: {src: bannerUrl ?? getOverridableUrl('images/placeholder-image.png'), referrerPolicy: 'no-referrer'},
+        gradientStyleScheme: bannerUrl ? 'with-gradient' : 'without-gradient',
+        gradientStyleSchemeColor: bannerUrl ? '#000000' : '#e6e6e6',
+    } only %}
+
+    <div class="mt-24">
+        {% if latestVersion.extra.mautic.headline|default('') %}<p class="lead">{{ latestVersion.extra.mautic.headline }}</p>{% endif %}
+        {% if packageDetail.packageBase.description %}
+            <div class="text-muted mt-12">{{ packageDetail.packageBase.description|purify }}</div>
+        {% endif %}
+        <div class="d-flex gap-3 mt-12">
+            {% include '@MauticCore/Helper/_tag.html.twig' with {
+                tags: [
+                    {
+                        type: 'read-only',
+                        color: 'warning',
+                        label: packageDetail.githubInfo.stars|escape,
+                        icon: 'ri-star-s-fill ri-lg',
+                        attributes: {
+                            'title': 'marketplace.package.github.stars'|trans,
+                            'data-bs-toggle': 'tooltip',
+                            'size': 'md'
+                        }
+                    },
+                    {
+                        type: 'read-only',
+                        color: 'warm-gray',
+                        label: packageDetail.packageBase.downloads|escape,
+                        icon: 'ri-download-line',
+                        attributes: {
+                            'title': 'marketplace.package.total.downloads'|trans,
+                            'data-bs-toggle': 'tooltip',
+                            'size': 'md'
+                        }
+                    },
+                    {
+                        type: 'read-only',
+                        color: 'warm-gray',
+                        label: latestVersion is not empty
+                            ? ('marketplace.package.last_updated'|trans ~ ' ' ~ dateToHumanized(latestVersion.time))
+                            : '',
+                        attributes: {
+                            'size': 'md'
+                        }
+                    }
+                ]
+            } %}
+
+        </div>
+    </div>
+    <hr>
+
+    {% include '@MauticCore/Components/tabs.html.twig' with {
+        'tabs': [
+            {
+                'label': 'mautic.core.overview',
+                'content': include('@bundles/MarketplaceBundle/Resources/views/Package/Details/details--tab_overview.html.twig')
+            },
+            {
+                'label': 'mautic.core.details',
+                'content': include('@bundles/MarketplaceBundle/Resources/views/Package/Details/details--tab_details.html.twig')
+            }
+        ],
+        'variant': 'line'
+    } %}
+
+    <div class="panel">
+        <div class="panel-heading">
+            <div class="panel-title">{% trans %}marketplace.reviews{% endtrans %}</div>
+        </div>
+        <div class="panel-body">{{ 'marketplace.package.rating.summary'|trans({'%rating%': packageDetail.packageBase.averageRating|number_format(1), '%count%': packageDetail.reviews|length}) }}</div>
+        {% for review in packageDetail.reviews %}
+        <div class="row">
+            <div class="col-md-2">
+                <ul class="list-inline pt-24 ps-24 pe-24">
+                    {% for i in 1..5 %}
+                        <li>
+                            {% if i <= review.rating %}
+                                <i class="ri-star-fill text-warning"></i>
+                            {% else %}
+                                <i class="ri-star-line text-muted"></i>
+                            {% endif %}
+                        </li>
+                    {% endfor %}
+                </ul>
+            </div>
+            <div class="col-md-10">
+                <blockquote class="blockquote ps-40 mb-0">
+                    <p class="fs-18 fst-italic">{{ review.review }}</p>
+                    <footer class="blockquote-footer text-secondary fs-14 mt-0">{{ review.username }}</footer>
+                </blockquote>
+            </div>
+        </div>
+        <hr/>
+        {% endfor %}
+    </div>
+</div>
+
+<div class="col-md-3 pb-24">
+    <!-- Maintainers -->
+    <div class="panel panel-default">
+        <div class="panel-heading">
+            <h3 class="panel-title">{% trans %}marketplace.package.maintainers{% endtrans %}</h3>
+        </div>
+        {% for maintainer in packageDetail.maintainers %}
+        <div class="box-layout">
+            <div class="col-xs-3 align-middle">
+                <div class="panel-body">
+                    {% if maintainer.avatar %}
+                    <span class="img-wrapper rounded">
+                        <img class="img" src="{{ maintainer.avatar|escape }}">
+                    </span>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="col-xs-9 align-top">
+                <div class="panel-body">
+                    <h4 class="fw-semibold mb-5 text-truncate d-block">
+                        {{ maintainer.name|title|escape }}
+                    </h4>
+                    <a href="https://packagist.org/packages/{{ maintainer.name|escape }}" target="_blank" rel="noopener noreferrer">
+                        {{ 'marketplace.other.packages'|trans({'%name%' : maintainer.name}) }}
+                    </a>
+                </div>
+            </div>
+        </div>
+    {% endfor %}
+
+    </div>
+    <hr>
+
+    {% include '@MauticCore/Components/tabs.html.twig' with {
+        'tabs': [
+            {
+                'label': 'marketplace.package.github.info',
+                'content': include('@bundles/MarketplaceBundle/Resources/views/Package/Details/details--tab_github.html.twig')
+            },
+            {
+                'label': 'marketplace.package.packagist.info',
+                'content': include('@bundles/MarketplaceBundle/Resources/views/Package/Details/details--tab_packagist.html.twig')
+            }
+        ],
+        'variant': 'contained'
+    } %}
+
+</div>
+
+{{- include('@MauticCore/Helper/modal.html.twig', {
+    'id'            : 'InstallationInProgressModal',
+    'header'        : 'Installing ' ~ packageDetail.packageBase.getHumanPackageName()|escape,
+    'size'          : 'md',
+    'footerButtons' : false,
+}) -}}
+
+{{- include('@MauticCore/Helper/modal.html.twig', {
+    'id'            : 'RemovalInProgressModal',
+    'header'        : 'Removing ' ~ packageDetail.packageBase.getHumanPackageName()|escape,
+    'size'          : 'md',
+    'footerButtons' : false,
+}) -}}
+{% endblock %}

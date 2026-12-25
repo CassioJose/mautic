@@ -1,0 +1,133 @@
+<?php
+
+namespace Mautic\EmailBundle\Stats\FetchOptions;
+
+use Mautic\StatsBundle\Event\Options\FetchOptions;
+
+final class EmailStatOptions extends FetchOptions
+{
+    private array $ids = [];
+
+    /**
+     * @var int|null
+     */
+    private $companyId;
+
+    /**
+     * @var int|null
+     */
+    private $campaignId;
+
+    /**
+     * @var int|null
+     */
+    private $segmentId;
+
+    private array $filters = [];
+
+    private bool $canViewOthers = false;
+
+    private ?string $unit = null;
+
+    public function setEmailIds(array $ids): static
+    {
+        $this->ids = $ids;
+
+        return $this;
+    }
+
+    public function getEmailIds(): array
+    {
+        return $this->ids;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getCompanyId()
+    {
+        return $this->companyId;
+    }
+
+    /**
+     * @param int|null $companyId
+     */
+    public function setCompanyId($companyId): self
+    {
+        $this->companyId = $companyId;
+
+        return $this;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getCampaignId()
+    {
+        return $this->campaignId;
+    }
+
+    /**
+     * @param int|null $campaignId
+     */
+    public function setCampaignId($campaignId): self
+    {
+        $this->campaignId = $campaignId;
+
+        return $this;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getSegmentId()
+    {
+        return $this->segmentId;
+    }
+
+    /**
+     * @param int|null $segmentId
+     */
+    public function setSegmentId($segmentId): self
+    {
+        $this->segmentId = $segmentId;
+
+        return $this;
+    }
+
+    public function getFilters(): array
+    {
+        return $this->filters;
+    }
+
+    public function setFilters(array $filters): self
+    {
+        $this->filters = $filters;
+
+        return $this;
+    }
+
+    public function canViewOthers(): bool
+    {
+        return $this->canViewOthers;
+    }
+
+    public function setCanViewOthers(bool $canViewOthers): self
+    {
+        $this->canViewOthers = $canViewOthers;
+
+        return $this;
+    }
+
+    public function getUnit(): ?string
+    {
+        return $this->unit;
+    }
+
+    public function setUnit(string $unit): static
+    {
+        $this->unit = $unit;
+
+        return $this;
+    }
+}

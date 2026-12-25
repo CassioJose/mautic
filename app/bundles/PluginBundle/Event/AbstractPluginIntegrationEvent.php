@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\PluginBundle\Event;
+
+use Mautic\PluginBundle\Integration\AbstractIntegration;
+use Symfony\Contracts\EventDispatcher\Event;
+
+abstract class AbstractPluginIntegrationEvent extends Event
+{
+    protected AbstractIntegration $integration;
+
+    /**
+     * Get the integration's name.
+     *
+     * @return mixed
+     */
+    public function getIntegrationName()
+    {
+        return $this->integration->getName();
+    }
+
+    /**
+     * Get the integration object.
+     */
+    public function getIntegration(): AbstractIntegration
+    {
+        return $this->integration;
+    }
+}

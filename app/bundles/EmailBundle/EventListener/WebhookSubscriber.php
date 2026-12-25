@@ -1,0 +1,122 @@
+<?php
+
+namespace Mautic\EmailBundle\EventListener;
+
+use Mautic\EmailBundle\EmailEvents;
+use Mautic\EmailBundle\Event\EmailOpenEvent;
+use Mautic\EmailBundle\Event\EmailSendEvent;
+use Mautic\WebhookBundle\Event\WebhookBuilderEvent;
+use Mautic\WebhookBundle\Event\WebhookQueueEvent;
+use Mautic\WebhookBundle\Model\WebhookModel;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+
+final readonly class WebhookSubscriber
+{
+    public function __construct(
+        private WebhookModel $webhookModel,
+        private bool $includeDetails,
+    ) {
+    }
+
+    /**
+     * Add event triggers and actions.
+     */
+    #[AsEventListener(
+        event: WebhookBuilderEvent::class,
+    )]
+    public function onWebhookBuild(WebhookBuilderEvent $event): void
+    {
+        // add checkbox to the webhook form for new leads
+        $mailSend= [
+            'label'       => 'mautic.email.webhook.event.send',
+            'description' => 'mautic.email.webhook.event.send_desc',
+        ];
+        $mailOpen = [
+            'label'       => 'mautic.email.webhook.event.open',
+            'description' => 'mautic.email.webhook.event.open_desc',
+        ];
+
+        // add it to the list
+        $event->addEvent(EmailEvents::EMAIL_ON_SEND, $mailSend);
+        $event->addEvent(EmailEvents::EMAIL_ON_OPEN, $mailOpen);
+    }
+
+    #[AsEventListener(
+        event: EmailSendEvent::class,
+    )]
+    public function onEmailSend(EmailSendEvent $event): void
+    {
+        // Ignore test email sends.
+        if ($event->isInternalSend() || null === $event->getLead()) {
+            return;
+        }
+
+        $payload = [
+            'email'       => $event->getEmail(),
+            'contact'     => $event->getLead(),
+            'contentHash' => $event->getContentHash(),
+            'idHash'      => $event->getIdHash(),
+            'subject'     => $event->getSubject(),
+            'source'      => $event->getSource(),
+            'headers'     => $event->getTextHeaders(),
+        ];
+
+        if ($this->includeDetails) {
+            $payload['content'] = $event->getContent();
+            $payload['tokens']  = $event->getTokens();
+        }
+
+        $this->webhookModel->queueWebhooksByType(EmailEvents::EMAIL_ON_SEND, $payload);
+    }
+
+    #[AsEventListener(
+        event: EmailOpenEvent::class,
+    )]
+    public function onEmailOpen(EmailOpenEvent $event): void
+    {
+        $this->webhookModel->queueWebhooksByType(
+            EmailEvents::EMAIL_ON_OPEN,
+            [
+                'stat' => $event->getStat(),
+            ],
+            [
+                'statDetails',
+                'leadList',
+                'emailDetails',
+            ]
+        );
+    }
+
+    #[AsEventListener(
+        event: WebhookQueueEvent::class,
+    )]
+    public function onWebhookQueueOnAdd(WebhookQueueEvent $event): void
+    {
+        if ($this->includeDetails) {
+            return;
+        }
+
+        $webhookQueue = $event->getWebhookQueue();
+        $eventType    = $webhookQueue->getEvent()->getEventType();
+
+        if (!in_array($eventType, [EmailEvents::EMAIL_ON_SEND, EmailEvents::EMAIL_ON_OPEN])) {
+            return;
+        }
+
+        $payload = json_decode($webhookQueue->getPayload(), true);
+
+        if (!is_array($payload)) {
+            return;
+        }
+
+        if (EmailEvents::EMAIL_ON_SEND === $eventType) {
+            unset($payload['email']['customHtml']);
+            unset($payload['email']['plainText']);
+        } elseif (EmailEvents::EMAIL_ON_OPEN === $eventType) {
+            unset($payload['stat']['email']['customHtml']);
+            unset($payload['stat']['email']['plainText']);
+        }
+
+        $webhookQueue->setPayload(json_encode($payload));
+    }
+}

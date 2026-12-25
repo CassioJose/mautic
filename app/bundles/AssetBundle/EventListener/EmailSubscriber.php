@@ -1,0 +1,28 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\AssetBundle\EventListener;
+
+use Mautic\AssetBundle\AssetEvents;
+use Mautic\EmailBundle\Event\EmailOnBuildEvent;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+
+final class EmailSubscriber
+{
+    #[AsEventListener(
+        event: EmailOnBuildEvent::class,
+    )]
+    public function onEmailBuild(EmailOnBuildEvent $event): void
+    {
+        if ($event->abTestWinnerCriteriaRequested()) {
+            // add AB Test Winner Criteria
+            $formSubmissions = [
+                'group'    => 'mautic.asset.abtest.criteria',
+                'label'    => 'mautic.asset.abtest.criteria.downloads',
+                'event'    => AssetEvents::ON_DETERMINE_DOWNLOAD_RATE_WINNER,
+            ];
+            $event->addAbTestWinnerCriteria('asset.downloads', $formSubmissions);
+        }
+    }
+}

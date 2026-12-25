@@ -1,0 +1,50 @@
+{#
+  Variables
+    - notification
+#}
+
+{% set notificationWrapper %}
+<div class="notification-preview">
+  <div class="notification-preview__body animation--grow position-relative">
+      <div class="notification-preview__container">
+        <div class="notification-preview__notification overflow-hidden position-relative">
+          <span class="notification-preview__before pe-none position-absolute"></span>
+          <header class="notification-preview__header d-flex justify-content-between">
+            <div class="notification-preview__heading text-uppercase">{{ configGetParameter('brand_name')|default('') }}</div>
+            <span class="notification-preview__timestamp text-lowercase">{{ 'mautic.core.now'|trans }}</span>
+          </header>
+          <div class="notification-preview__content d-grid">
+            <span class="notification-preview__title fw-semibold">{{ notification.heading }}</span>
+            {% if notification.mobileSettings.ios_subtitle is defined %}
+            <span class="notification-preview__subtitle fw-semibold">{{ notification.mobileSettings.ios_subtitle }}</span>
+            {% endif %}
+            <span class="notification-preview__message text-truncate">{{ notification.message }}</span>
+            <span class="notification-preview__more">{{ 'mautic.notification.preview.more_notifications'|trans }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="notification-preview__body position-relative">
+      <div class="notification-preview__container">
+        <div class="notification-preview__notification overflow-hidden position-relative">
+          <span class="notification-preview__before pe-none position-absolute" style="top: -294.15px;"></span>
+        </div>
+      </div>
+    </div>
+    <div class="notification-preview__body position-relative">
+      <div class="notification-preview__container">
+      <div class="notification-preview__notification overflow-hidden position-relative">
+        <span class="notification-preview__before pe-none position-absolute" style="top: -310.625px;"></span>
+      </div>
+        </div>
+    </div>
+</div>
+{% endset %}
+
+{% if notification.url %}
+<a href="{{ notification.url }}" class="notification-wrapper" target="_blank">
+    {{ notificationWrapper }}
+</a>
+{% else %}
+    {{ notificationWrapper }}
+{% endif %}

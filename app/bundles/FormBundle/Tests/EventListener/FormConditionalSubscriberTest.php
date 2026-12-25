@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\FormBundle\Tests\EventListener;
+
+use Mautic\CoreBundle\Event\EntityPostSave;
+use Mautic\CoreBundle\Test\ReflectionHelper;
+use Mautic\FormBundle\Entity\Field;
+use Mautic\FormBundle\Entity\Form;
+use Mautic\FormBundle\EventListener\FormConditionalSubscriber;
+use Mautic\FormBundle\Model\FieldModel;
+use Mautic\FormBundle\Model\FormModel;
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+
+#[AllowMockObjectsWithoutExpectations]
+final class FormConditionalSubscriberTest extends TestCase
+{
+    /**
+     * @var MockObject&FormModel
+     */
+    private MockObject $formModel;
+
+    /**
+     * @var MockObject&FieldModel
+     */
+    private MockObject $fieldModel;
+
+    private FormConditionalSubscriber $subscriber;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->formModel  = $this->createMock(FormModel::class);
+        $this->fieldModel = $this->createMock(FieldModel::class);
+        $this->subscriber = new FormConditionalSubscriber(
+            $this->formModel,
+            $this->fieldModel
+        );
+    }
+
+    public function testOnFormPostSaveForNewForm(): void
+    {
+        $parentField = new Field();
+        $childField  = new Field();
+        $form        = new Form();
+
+        ReflectionHelper::setEntityId($parentField, 123);
+        $parentField->setSessionId('new_parent_id');
+        ReflectionHelper::setEntityId($childField, 456);
+        $childField->setSessionId('new_child_id');
+        $childField->setParent('new_parent_id');
+
+        $form->addField(0, $parentField);
+        $form->addField(1, $childField);
+
+        $this->fieldModel->expects($this->once())
+            ->method('saveEntity')
+            ->with($childField);
+
+        $this->formModel->expects($this->never())
+            ->method('deleteFields');
+
+        $this->subscriber->onFormPostSave(new EntityPostSave($form, true));
+
+        $this->assertSame('123', $childField->getParent());
+    }
+
+    /**
+     * A child field should be deleted when the parent does not exist anymore.
+     */
+    public function testOnFormPostSaveForDeletedParent(): void
+    {
+        $childField  = new Field();
+        $parentId    = 123;
+        $childId     = 456;
+        $form        = new Form();
+
+        ReflectionHelper::setEntityId($childField, $childId);
+        $childField->setSessionId($childId);
+        $childField->setParent((string) $parentId);
+
+        $form->addField(1, $childField);
+
+        $this->fieldModel->expects($this->never())
+            ->method('saveEntity');
+
+        $this->formModel->expects($this->once())
+            ->method('deleteFields')
+            ->with($form, [$childId]);
+
+        $this->subscriber->onFormPostSave(new EntityPostSave($form, true));
+    }
+}

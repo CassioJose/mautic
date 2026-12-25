@@ -1,0 +1,79 @@
+<?php
+
+namespace Mautic\CampaignBundle\Executioner\Result;
+
+use Doctrine\Common\Collections\Collection;
+use Mautic\CampaignBundle\Entity\Event;
+use Mautic\CampaignBundle\Entity\LeadEventLog;
+
+final class Responses
+{
+    private array $actionResponses = [];
+
+    private array $conditionResponses = [];
+
+    /**
+     * @param Collection<int, LeadEventLog> $logs
+     */
+    public function setFromLogs(Collection $logs): void
+    {
+        /** @var LeadEventLog $log */
+        foreach ($logs as $log) {
+            $metadata = $log->getMetadata();
+            $response = $metadata;
+
+            if (isset($metadata['timeline']) && 1 === count($metadata)) {
+                // Legacy listeners set a string result that Lead::appendToMetadata put into
+                // under a timeline key for BC support. To keep BC for decisions, we have to extract that back out for the bubble
+                // up responses
+
+                $response = $metadata['timeline'];
+            }
+
+            $this->setResponse($log->getEvent(), $response);
+        }
+    }
+
+    public function setResponse(Event $event, mixed $response): void
+    {
+        switch ($event->getEventType()) {
+            case Event::TYPE_ACTION:
+                $this->actionResponses[$event->getType()] ??= [];
+                $this->actionResponses[$event->getType()][$event->getId()] = $response;
+                break;
+            case Event::TYPE_CONDITION:
+                $this->conditionResponses[$event->getType()] ??= [];
+                $this->conditionResponses[$event->getType()][$event->getId()] = $response;
+                break;
+        }
+    }
+
+    /**
+     * @param string|null $type
+     */
+    public function getActionResponses($type = null): array
+    {
+        if ($type) {
+            return $this->actionResponses[$type] ?? [];
+        }
+
+        return $this->actionResponses;
+    }
+
+    /**
+     * @param string|null $type
+     */
+    public function getConditionResponses($type = null): array
+    {
+        if ($type) {
+            return $this->conditionResponses[$type] ?? [];
+        }
+
+        return $this->conditionResponses;
+    }
+
+    public function containsResponses(): int
+    {
+        return count($this->actionResponses) + count($this->conditionResponses);
+    }
+}

@@ -1,0 +1,152 @@
+<?php
+
+namespace Mautic\DynamicContentBundle\EventListener;
+
+use Mautic\CacheBundle\Cache\CacheProvider;
+use Mautic\CampaignBundle\Event\CampaignBuilderEvent;
+use Mautic\CampaignBundle\Event\DecisionEvent;
+use Mautic\CampaignBundle\Event\PendingEvent;
+use Mautic\CoreBundle\Event\TokenReplacementEvent;
+use Mautic\DynamicContentBundle\DynamicContentEvents;
+use Mautic\DynamicContentBundle\Entity\DynamicContent;
+use Mautic\DynamicContentBundle\Entity\DynamicContentRepository;
+use Mautic\DynamicContentBundle\Form\Type\DynamicContentDecisionType;
+use Mautic\DynamicContentBundle\Form\Type\DynamicContentSendType;
+use Mautic\DynamicContentBundle\Model\DynamicContentModel;
+use Mautic\LeadBundle\Entity\Lead;
+use Psr\Cache\InvalidArgumentException;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+
+final readonly class CampaignSubscriber
+{
+    public function __construct(
+        private DynamicContentModel $dynamicContentModel,
+        private CacheProvider $cache,
+        private EventDispatcherInterface $dispatcher,
+        private DynamicContentRepository $dynamicContentRepository,
+    ) {
+    }
+
+    #[AsEventListener(
+        event: CampaignBuilderEvent::class,
+    )]
+    public function onCampaignBuild(CampaignBuilderEvent $event): void
+    {
+        $event->addAction(
+            'dwc.push_content',
+            [
+                'label'                  => 'mautic.dynamicContent.campaign.send_dwc',
+                'description'            => 'mautic.dynamicContent.campaign.send_dwc.tooltip',
+                'batchEventName'         => DynamicContentEvents::ON_CAMPAIGN_BATCH_ACTION,
+                'formType'               => DynamicContentSendType::class,
+                'formTypeOptions'        => ['update_select' => 'campaignevent_properties_dynamicContent'],
+                'formTheme'              => '@MauticDynamicContent/FormTheme/DynamicContentPushList/_dynamiccontentpush_list_row.html.twig',
+                'timelineTemplate'       => '@MauticDynamicContent/SubscribedEvents/Timeline/index.html.twig',
+                'hideTriggerMode'        => true,
+                'connectionRestrictions' => [
+                    'anchor' => [
+                        'decision.inaction',
+                    ],
+                    'source' => [
+                        'decision' => [
+                            'dwc.decision',
+                        ],
+                    ],
+                ],
+                'channel'        => 'dynamicContent',
+                'channelIdField' => 'dwc_slot_name',
+            ]
+        );
+
+        $event->addDecision(
+            'dwc.decision',
+            [
+                'label'           => 'mautic.dynamicContent.campaign.decision_dwc',
+                'description'     => 'mautic.dynamicContent.campaign.decision_dwc.tooltip',
+                'eventName'       => DynamicContentEvents::ON_CAMPAIGN_TRIGGER_DECISION,
+                'formType'        => DynamicContentDecisionType::class,
+                'formTypeOptions' => ['update_select' => 'campaignevent_properties_dynamicContent'],
+                'formTheme'       => '@MauticDynamicContent/FormTheme/DynamicContentDecisionList/_dynamiccontentdecision_list_row.html.twig',
+                'channel'         => 'dynamicContent',
+                'channelIdField'  => 'dynamicContent',
+            ]
+        );
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     */
+    #[AsEventListener(
+        event: DynamicContentEvents::ON_CAMPAIGN_TRIGGER_DECISION,
+    )]
+    public function onCampaignTriggerDecision(DecisionEvent $event): void
+    {
+        $eventConfig  = $event->getEvent()->getProperties();
+        $eventDetails = $event->getPassthrough();
+        /** @var Lead $lead */
+        $lead = $event->getLead();
+
+        // stop
+        if ($eventConfig['dwc_slot_name'] !== $eventDetails) {
+            return;
+        }
+
+        $defaultDwc = $this->dynamicContentRepository->getEntity($eventConfig['dynamicContent']);
+
+        if ($defaultDwc instanceof DynamicContent) {
+            // Set the default content in case none of the actions return data
+            $this->dynamicContentModel->setSlotContentForLead($defaultDwc, $lead, $eventDetails);
+        }
+
+        $item = $this->cache->getItem('dwc.slot_name.lead.'.$lead->getId());
+        $item->set($eventDetails);
+        $item->expiresAfter(86400); // one day in seconds
+        $this->cache->save($item);
+
+        $event->stopPropagation();
+        $event->setAsApplicable();
+    }
+
+    #[AsEventListener(
+        event: DynamicContentEvents::ON_CAMPAIGN_BATCH_ACTION,
+    )]
+    public function onCampaignTriggerAction(PendingEvent $event): void
+    {
+        $eventConfig = $event->getEvent()->getProperties();
+
+        foreach ($event->getPending() as $log) {
+            $lead = $log->getLead();
+
+            $item = $this->cache->getItem('dwc.slot_name.lead.'.$lead->getId());
+            $slot = $item->get();
+
+            $dwc = $this->dynamicContentRepository->getEntity($eventConfig['dynamicContent']);
+
+            if ($dwc instanceof DynamicContent) {
+                // Use translation if available
+                [$ignore, $dwc] = $this->dynamicContentModel->getTranslatedEntity($dwc, $lead);
+                \assert($dwc instanceof DynamicContent);
+
+                if ($slot) {
+                    $this->dynamicContentModel->setSlotContentForLead($dwc, $lead, $slot);
+                }
+
+                $stat = $this->dynamicContentModel->createStatEntry($dwc, $lead, $slot);
+
+                $tokenEvent = new TokenReplacementEvent($dwc->getContent(), $lead, ['slot' => $slot, 'dynamic_content_id' => $dwc->getId()]);
+                $tokenEvent->setStat($stat);
+                $this->dispatcher->dispatch($tokenEvent);
+
+                $content = $tokenEvent->getContent();
+                $content = preg_replace('#<script(.*?)>(.*?)</script>#is', '', $content);
+
+                $log->appendToMetadata(['timeline' => (string) $content]);
+                $log->setChannel('dynamicContent');
+                $log->setChannelId($dwc->getId());
+            }
+
+            $event->pass($log);
+        }
+    }
+}

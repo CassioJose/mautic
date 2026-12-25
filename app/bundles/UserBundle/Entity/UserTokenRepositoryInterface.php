@@ -1,0 +1,27 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\UserBundle\Entity;
+
+interface UserTokenRepositoryInterface
+{
+    /**
+     * @param string $secret
+     *
+     * @return bool
+     */
+    public function isSecretUnique($secret);
+
+    /**
+     * @return bool
+     */
+    public function verify(UserToken $token);
+
+    /**
+     * Delete expired user tokens.
+     *
+     * @return int Number of selected or deleted rows
+     */
+    public function deleteExpired(bool $isDryRun = false);
+}

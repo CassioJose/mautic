@@ -1,0 +1,104 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\EmailBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\ApiBundle\Serializer\Driver\ApiMetadataDriver;
+use Mautic\CoreBundle\Entity\IpAddress;
+use Mautic\LeadBundle\Entity\LeadDevice;
+
+#[ORM\Entity(repositoryClass: StatDeviceRepository::class)]
+#[ORM\Table(name: self::TABLE_NAME)]
+#[ORM\Index(name: 'date_opened_search', columns: ['date_opened'])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+class StatDevice
+{
+    public const string TABLE_NAME = 'email_stats_devices';
+
+    /**
+     * @var int|string
+     */
+    #[ORM\Id]
+    #[ORM\Column(type: 'bigint', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    #[ORM\ManyToOne(targetEntity: Stat::class)]
+    #[ORM\JoinColumn(name: 'stat_id', onDelete: 'CASCADE')]
+    private ?Stat $stat = null;
+
+    #[ORM\ManyToOne(targetEntity: LeadDevice::class)]
+    #[ORM\JoinColumn(name: 'device_id', onDelete: 'CASCADE')]
+    private ?LeadDevice $device = null;
+
+    #[ORM\ManyToOne(targetEntity: IpAddress::class, cascade: ['persist', 'detach'])]
+    #[ORM\JoinColumn(name: 'ip_id', onDelete: 'SET NULL')]
+    private ?IpAddress $ipAddress = null;
+
+    #[ORM\Column(name: 'date_opened', type: 'datetime')]
+    private ?\DateTimeInterface $dateOpened = null;
+
+    /**
+     * Prepares the metadata for API usage.
+     */
+    public static function loadApiMetadata(ApiMetadataDriver $metadata): void
+    {
+        $metadata->setGroupPrefix('stat')
+            ->addProperties(
+                [
+                    'id',
+                    'device',
+                    'ipAddress',
+                    'stat',
+                ]
+            )
+            ->build();
+    }
+
+    public function getId(): int
+    {
+        return (int) $this->id;
+    }
+
+    public function getIpAddress(): ?IpAddress
+    {
+        return $this->ipAddress;
+    }
+
+    public function setIpAddress(IpAddress $ip): void
+    {
+        $this->ipAddress = $ip;
+    }
+
+    public function getStat(): ?Stat
+    {
+        return $this->stat;
+    }
+
+    public function setStat(Stat $stat): void
+    {
+        $this->stat = $stat;
+    }
+
+    public function getDateOpened(): ?\DateTimeInterface
+    {
+        return $this->dateOpened;
+    }
+
+    public function setDateOpened(?\DateTimeInterface $dateOpened): void
+    {
+        $this->dateOpened = $dateOpened;
+    }
+
+    public function getDevice(): ?LeadDevice
+    {
+        return $this->device;
+    }
+
+    public function setDevice(LeadDevice $device): void
+    {
+        $this->device = $device;
+    }
+}

@@ -1,0 +1,53 @@
+//
+// Layout Content
+// --------------------------------------------------
+
+// animate `app-content` on sidebar-left opened
+.csstransforms3d.sidebar-open-ltr {
+  #app-content {
+    @include translate3d($sidebar-left-width, 0, 0);
+  }
+}
+.no-csstransforms3d.sidebar-open-ltr {
+  #app-content {
+    left: $sidebar-left-width;
+  }
+}
+.csstransforms3d.sidebar-open-rtl {
+    #app-content {
+      @include translate3d(-$sidebar-right-width, 0, 0);
+    }
+}
+.no-csstransforms3d.sidebar-open-rtl {
+  #app-content {
+    left: -$sidebar-right-width;
+  }
+}
+
+#app-content {
+  position: relative;
+  @include clearfix();
+  @include transition(all .3s ease);
+
+  // content body
+  // -------------------------
+  > .content-body {
+    width: 100%;
+    float: left;
+  }
+  &.content-only {
+    width: 100%;
+    &.container {
+      padding-left: 0;
+      padding-right: 0;
+    }
+  }
+}
+
+// breakpoint screen-sm and up
+// -------------------------
+@media (min-width: $screen-sm-min) {
+  #app-content {
+    position: static;
+  }
+}

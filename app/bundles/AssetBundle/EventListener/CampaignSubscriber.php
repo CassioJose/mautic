@@ -1,0 +1,79 @@
+<?php
+
+namespace Mautic\AssetBundle\EventListener;
+
+use Mautic\AssetBundle\AssetEvents;
+use Mautic\AssetBundle\Entity\Asset;
+use Mautic\AssetBundle\Event\AssetLoadEvent;
+use Mautic\AssetBundle\Form\Type\CampaignEventAssetDownloadType;
+use Mautic\CampaignBundle\Event\CampaignBuilderEvent;
+use Mautic\CampaignBundle\Event\DecisionEvent;
+use Mautic\CampaignBundle\Executioner\RealTimeExecutioner;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+
+final readonly class CampaignSubscriber
+{
+    public function __construct(
+        private RealTimeExecutioner $realTimeExecutioner,
+    ) {
+    }
+
+    #[AsEventListener(
+        event: CampaignBuilderEvent::class,
+    )]
+    public function onCampaignBuild(CampaignBuilderEvent $event): void
+    {
+        $trigger = [
+            'label'          => 'mautic.asset.campaign.event.download',
+            'description'    => 'mautic.asset.campaign.event.download_descr',
+            'eventName'      => AssetEvents::ON_CAMPAIGN_TRIGGER_DECISION,
+            'formType'       => CampaignEventAssetDownloadType::class,
+            'channel'        => 'asset',
+            'channelIdField' => 'assets',
+        ];
+
+        $event->addDecision('asset.download', $trigger);
+    }
+
+    /**
+     * Trigger point actions for asset download.
+     */
+    #[AsEventListener(
+        event: AssetLoadEvent::class,
+    )]
+    public function onAssetDownload(AssetLoadEvent $event): void
+    {
+        $asset = $event->getRecord()->getAsset();
+
+        if (null !== $asset) {
+            $this->realTimeExecutioner->execute('asset.download', $asset, 'asset', $asset->getId());
+        }
+    }
+
+    #[AsEventListener(
+        event: AssetEvents::ON_CAMPAIGN_TRIGGER_DECISION,
+    )]
+    public function onCampaignTriggerDecision(DecisionEvent $event): void
+    {
+        $eventDetails = $event->getPassthrough();
+
+        if (null == $eventDetails) {
+            $event->setAsApplicable();
+
+            return;
+        }
+
+        if (!$eventDetails instanceof Asset) {
+            return;
+        }
+
+        $assetId       = $eventDetails->getId();
+        $limitToAssets = $event->getEvent()->getProperties()['assets'];
+
+        if (!empty($limitToAssets) && !in_array($assetId, $limitToAssets)) {
+            return;
+        }
+
+        $event->setAsApplicable();
+    }
+}

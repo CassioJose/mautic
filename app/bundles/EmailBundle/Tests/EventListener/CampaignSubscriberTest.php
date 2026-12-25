@@ -1,0 +1,153 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\EmailBundle\Tests\EventListener;
+
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\ORM\Exception\ORMException;
+use Mautic\CampaignBundle\Entity\Event;
+use Mautic\CampaignBundle\Entity\LeadEventLog;
+use Mautic\CampaignBundle\Event\PendingEvent;
+use Mautic\CampaignBundle\EventCollector\Accessor\Event\ActionAccessor;
+use Mautic\CampaignBundle\Executioner\Exception\NoContactsFoundException;
+use Mautic\CampaignBundle\Executioner\RealTimeExecutioner;
+use Mautic\CoreBundle\Test\ReflectionHelper;
+use Mautic\EmailBundle\Entity\StatRepository;
+use Mautic\EmailBundle\EventListener\CampaignSubscriber;
+use Mautic\EmailBundle\Exception\EmailCouldNotBeSentException;
+use Mautic\EmailBundle\Model\EmailModel;
+use Mautic\EmailBundle\Model\SendEmailToUser;
+use Mautic\LeadBundle\Entity\Lead;
+use Mautic\LeadBundle\Model\LeadModel;
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+use Symfony\Contracts\Translation\TranslatorInterface;
+
+#[AllowMockObjectsWithoutExpectations]
+final class CampaignSubscriberTest extends TestCase
+{
+    /**
+     * @var MockObject&SendEmailToUser
+     */
+    private MockObject $sendEmailToUser;
+
+    private CampaignSubscriber $subscriber;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->sendEmailToUser     = $this->createMock(SendEmailToUser::class);
+
+        $this->subscriber = new CampaignSubscriber(
+            $this->createStub(EmailModel::class),
+            $this->createStub(RealTimeExecutioner::class),
+            $this->sendEmailToUser,
+            $this->createStub(TranslatorInterface::class),
+            $this->createStub(LeadModel::class),
+            $this->createStub(StatRepository::class)
+        );
+    }
+
+    public function testOnCampaignTriggerActionSendEmailToUserWithWrongEventType(): void
+    {
+        $eventAccessor = $this->createStub(ActionAccessor::class);
+        $event         = new Event();
+        $lead          = new Lead()->setEmail('tester@mautic.org');
+
+        $event->setType(Event::TYPE_ACTION);
+
+        $leadEventLog = new LeadEventLog();
+        $leadEventLog->setLead($lead);
+        ReflectionHelper::setEntityId($leadEventLog, 6);
+
+        /** @var ArrayCollection<int, LeadEventLog> $logs */
+        $logs = new ArrayCollection([$leadEventLog]);
+
+        $pendingEvent = new PendingEvent($eventAccessor, $event, $logs);
+        $this->subscriber->onCampaignTriggerActionSendEmailToUser($pendingEvent);
+
+        $this->assertCount(0, $pendingEvent->getSuccessful());
+        $this->assertCount(0, $pendingEvent->getFailures());
+    }
+
+    public function testOnCampaignTriggerActionSendEmailToUserWithSendingTheEmail(): void
+    {
+        $eventAccessor = $this->createStub(ActionAccessor::class);
+        $event         = new Event()->setType('email.send.to.user');
+        $lead          = new Lead()->setEmail('tester@mautic.org');
+
+        $leadEventLog = new LeadEventLog();
+        $leadEventLog->setLead($lead);
+        $leadEventLog->setIsScheduled(true);
+        ReflectionHelper::setEntityId($leadEventLog, 0);
+
+        /** @var ArrayCollection<int, LeadEventLog> $logs */
+        $logs = new ArrayCollection([$leadEventLog]);
+
+        $pendingEvent = new PendingEvent($eventAccessor, $event, $logs);
+        $this->subscriber->onCampaignTriggerActionSendEmailToUser($pendingEvent);
+
+        $this->assertCount(1, $pendingEvent->getSuccessful());
+        $this->assertCount(0, $pendingEvent->getFailures());
+        $this->assertFalse($leadEventLog->getIsScheduled());
+    }
+
+    public function testOnCampaignTriggerActionSendEmailToUserWithError(): void
+    {
+        $eventAccessor = $this->createStub(ActionAccessor::class);
+        $event         = new Event()->setType('email.send.to.user');
+        $lead          = new Lead()->setEmail('tester@mautic.org');
+
+        $leadEventLog = new LeadEventLog();
+        $leadEventLog->setLead($lead);
+        ReflectionHelper::setEntityId($leadEventLog, 0);
+
+        /** @var ArrayCollection<int, LeadEventLog> $logs */
+        $logs = new ArrayCollection([$leadEventLog]);
+
+        $this->sendEmailToUser->expects($this->once())
+            ->method('sendEmailToUsers')
+            ->with([], $lead)
+            ->willThrowException(new EmailCouldNotBeSentException('Something happened'));
+
+        $pendingEvent = new PendingEvent($eventAccessor, $event, $logs);
+        $this->subscriber->onCampaignTriggerActionSendEmailToUser($pendingEvent);
+
+        $this->assertCount(0, $pendingEvent->getSuccessful());
+
+        $failures = $pendingEvent->getFailures();
+        $this->assertCount(1, $failures);
+        /** @var LeadEventLog $failure */
+        $failure    = $failures->first();
+        $failedLead = $failure->getLead();
+        $this->assertInstanceOf(Lead::class, $failedLead);
+
+        $this->assertSame('tester@mautic.org', $failedLead->getEmail());
+    }
+
+    /**
+     * @throws NoContactsFoundException
+     * @throws ORMException
+     */
+    public function testOnCampaignTriggerActionSendEmailToContactWithWrongEventType(): void
+    {
+        $eventAccessor = $this->createStub(ActionAccessor::class);
+        $event         = new Event();
+        $lead          = new Lead()->setEmail('tester@mautic.org');
+
+        $leadEventLog = new LeadEventLog();
+        $leadEventLog->setLead($lead);
+        ReflectionHelper::setEntityId($leadEventLog, 6);
+
+        /** @var ArrayCollection<int, LeadEventLog> $logs */
+        $logs = new ArrayCollection([$leadEventLog]);
+
+        $pendingEvent = new PendingEvent($eventAccessor, $event, $logs);
+        $this->subscriber->onCampaignTriggerActionSendEmailToContact($pendingEvent);
+
+        $this->assertCount(0, $pendingEvent->getSuccessful());
+        $this->assertCount(0, $pendingEvent->getFailures());
+    }
+}

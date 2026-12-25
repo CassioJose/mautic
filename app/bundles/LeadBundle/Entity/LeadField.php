@@ -1,0 +1,744 @@
+<?php
+
+namespace Mautic\LeadBundle\Entity;
+
+use ApiPlatform\Metadata\ApiResource;
+use ApiPlatform\Metadata\Delete;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\GetCollection;
+use ApiPlatform\Metadata\Patch;
+use ApiPlatform\Metadata\Post;
+use ApiPlatform\Metadata\Put;
+use Doctrine\DBAL\Types\Types;
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\ApiBundle\Serializer\Driver\ApiMetadataDriver;
+use Mautic\CoreBundle\Entity\CacheInvalidateInterface;
+use Mautic\CoreBundle\Entity\FormEntity;
+use Mautic\CoreBundle\Entity\IdentifierInterface;
+use Mautic\CoreBundle\Entity\UuidInterface;
+use Mautic\CoreBundle\Entity\UuidTrait;
+use Mautic\LeadBundle\Field\DTO\CustomFieldObject;
+use Mautic\LeadBundle\Form\Validator\Constraints\FieldAliasKeyword;
+use Mautic\LeadBundle\Validator\LeadFieldMinimumLength;
+use Symfony\Bridge\Doctrine\Validator\Constraints\UniqueEntity;
+use Symfony\Component\Serializer\Attribute\Groups;
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Context\ExecutionContextInterface;
+use Symfony\Component\Validator\Mapping\ClassMetadata;
+
+#[ORM\Entity(repositoryClass: LeadFieldRepository::class)]
+#[ORM\Table(name: 'lead_fields')]
+#[ORM\Index(name: 'idx_object_field_order_is_published', columns: ['object', 'field_order', 'is_published'])]
+#[ORM\HasLifecycleCallbacks]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+#[ApiResource(
+    operations: [
+        new GetCollection(security: "is_granted('lead:leads:viewown')"),
+        new Post(security: "is_granted('lead:leads:create')"),
+        new Get(security: "is_granted('lead:leads:viewown', object)"),
+        new Put(security: "is_granted('lead:leads:editown', object)"),
+        new Patch(security: "is_granted('lead:leads:editother', object)"),
+        new Delete(security: "is_granted('lead:leads:deleteown', object)"),
+    ],
+    normalizationContext: [
+        'groups'                  => ['leadfield:read'],
+        'swagger_definition_name' => 'Read',
+    ],
+    denormalizationContext: [
+        'groups'                  => ['leadfield:write'],
+        'swagger_definition_name' => 'Write',
+    ]
+)]
+#[LeadFieldMinimumLength]
+#[UniqueEntity(fields: ['alias'], message: 'mautic.lead.field.alias.unique')]
+class LeadField extends FormEntity implements CacheInvalidateInterface, UuidInterface, IdentifierInterface
+{
+    use UuidTrait;
+
+    public const int MAX_VARCHAR_LENGTH      = 191;
+
+    public const string CACHE_NAMESPACE         = 'LeadField';
+
+    public const array TYPES_SUPPORTING_LENGTH = [
+        'text',
+        'select',
+        'phone',
+        'url',
+        'email',
+    ];
+
+    public const string ENTITY_NAME        = 'lead_field';
+
+    /**
+     * @var int|null
+     */
+    #[Groups(['leadfield:read'])]
+    #[ORM\Id]
+    #[ORM\Column(type: 'integer', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    private bool $isCloned = false;
+
+    /**
+     * @var string
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[Assert\NotBlank(message: 'mautic.lead.field.label.notblank')]
+    #[Assert\Length(max: 191, maxMessage: 'mautic.lead.field.label.maxlength')]
+    #[ORM\Column(type: 'string', length: 191)]
+    private $label;
+
+    /**
+     * @var string
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(type: 'string', length: 191)]
+    private $alias;
+
+    /**
+     * @var string
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(type: 'string', length: 50)]
+    private $type = 'text';
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'field_group', type: 'string', length: 191, nullable: true)]
+    private $group = 'core';
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'default_value', type: 'string', length: 191, nullable: true)]
+    private $defaultValue;
+
+    /**
+     * @var bool
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'is_required', type: 'boolean')]
+    private $isRequired = false;
+
+    /**
+     * @var bool
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'is_fixed', type: 'boolean')]
+    private $isFixed = false;
+
+    /**
+     * @var bool
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'is_visible', type: 'boolean')]
+    private $isVisible = true;
+
+    /**
+     * @var bool
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'is_short_visible', type: 'boolean', options: ['default' => false])]
+    private $isShortVisible = false;
+
+    /**
+     * @var bool
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'is_listable', type: 'boolean')]
+    private $isListable = true;
+
+    /**
+     * @var bool
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'is_publicly_updatable', type: 'boolean')]
+    private $isPubliclyUpdatable = false;
+
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'is_unique_identifer', type: 'boolean', nullable: true)]
+    private ?bool $isUniqueIdentifer = false;
+
+    /**
+     * Workaround for incorrectly spelled $isUniqueIdentifer.
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    private ?bool $isUniqueIdentifier = false;
+
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'char_length_limit', type: 'integer', nullable: true)]
+    private ?int $charLengthLimit = 64;
+
+    /**
+     * @var int|null
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'field_order', type: 'integer', nullable: true)]
+    private $order = 1;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $object = 'lead';
+
+    /**
+     * @var array
+     */
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(type: 'array', nullable: true)]
+    private $properties = [];
+
+    #[Groups(['leadfield:read', 'leadfield:write'])]
+    #[ORM\Column(name: 'is_index', type: 'boolean', options: ['default' => false])]
+    private bool $isIndex = false;
+
+    /**
+     * The column in lead_fields table was not created yet if this property is true.
+     * Entity cannot be published and we cannot work with it until column is created.
+     */
+    #[Groups(['leadfield:read'])]
+    #[ORM\Column(name: 'column_is_not_created', type: 'boolean', options: ['default' => false])]
+    private bool $columnIsNotCreated = false;
+
+    /**
+     * The column in lead_fields table was not removed yet if this property is true.
+     */
+    #[Groups(['leadfield:read'])]
+    #[ORM\Column(name: 'column_is_not_removed', type: Types::BOOLEAN, options: ['default' => false])]
+    private bool $columnIsNotRemoved = false;
+
+    /**
+     * This property contains an original value for $isPublished.
+     * $isPublished is always set on false if $columnIsNotCreated is true.
+     */
+    #[Groups(['leadfield:read'])]
+    #[ORM\Column(name: 'original_is_published_value', type: 'boolean', options: ['default' => false])]
+    private bool $originalIsPublishedValue = false;
+
+    private ?CustomFieldObject $customFieldObject = null;
+
+    public function __clone()
+    {
+        $this->id         = null;
+        $this->isCloned   = true;
+        $this->order      =  0;
+        $this->isFixed    = false;
+
+        parent::__clone();
+    }
+
+    public static function loadValidatorMetadata(ClassMetadata $metadata): void
+    {
+        $metadata->addConstraint(new Assert\Callback(
+            function (LeadField $field, ExecutionContextInterface $context): void {
+                $violations = $context->getValidator()->validate($field, [new FieldAliasKeyword()]);
+
+                if ($violations->count() > 0) {
+                    $context->buildViolation($violations->get(0)->getMessage())
+                        ->atPath('alias')
+                        ->addViolation();
+                }
+            },
+        ));
+    }
+
+    /**
+     * Prepares the metadata for API usage.
+     */
+    public static function loadApiMetadata(ApiMetadataDriver $metadata): void
+    {
+        $metadata->setGroupPrefix('leadField')
+            ->addListProperties(
+                [
+                    'id',
+                    'label',
+                    'alias',
+                    'type',
+                    'group',
+                    'order',
+                    'object',
+                ]
+            )
+            ->addProperties(
+                [
+                    'defaultValue',
+                    'isRequired',
+                    'isFixed',
+                    'isListable',
+                    'isVisible',
+                    'isVisible',
+                    'isShortVisible',
+                    'isUniqueIdentifier',
+                    'isPubliclyUpdatable',
+                    'properties',
+                    'isIndex',
+                    'charLengthLimit',
+                ]
+            )
+            ->build();
+    }
+
+    public function setId(?int $id = null): void
+    {
+        $this->id = $id;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getId()
+    {
+        return $this->id;
+    }
+
+    public function getIsCloned(): bool
+    {
+        return $this->isCloned;
+    }
+
+    public function setLabel(?string $label): static
+    {
+        $this->isChanged('label', $label);
+        $this->label = $label;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getLabel()
+    {
+        return $this->label;
+    }
+
+    /**
+     * Proxy function to setLabel().
+     */
+    public function setName(string $label): static
+    {
+        $this->isChanged('label', $label);
+
+        return $this->setLabel($label);
+    }
+
+    /**
+     * Proxy function for getLabel().
+     *
+     * @return string
+     */
+    public function getName()
+    {
+        return $this->label;
+    }
+
+    public function setType(string $type): static
+    {
+        $this->isChanged('type', $type);
+        $this->type = $type;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getType()
+    {
+        return $this->type;
+    }
+
+    /**
+     * @param string|array<string>|null $defaultValue
+     */
+    public function setDefaultValue(array|string|null $defaultValue): static
+    {
+        $defaultValue = is_array($defaultValue) ? implode('|', $defaultValue) : $defaultValue;
+        $this->isChanged('defaultValue', $defaultValue);
+        $this->defaultValue = $defaultValue;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getDefaultValue()
+    {
+        return $this->defaultValue;
+    }
+
+    public function setIsRequired(bool $isRequired): static
+    {
+        $this->isChanged('isRequired', $isRequired);
+        $this->isRequired = $isRequired;
+
+        return $this;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getIsRequired()
+    {
+        return $this->isRequired;
+    }
+
+    /**
+     * Proxy to getIsRequired().
+     *
+     * @return bool
+     */
+    public function isRequired()
+    {
+        return $this->isRequired;
+    }
+
+    /**
+     * @param bool $isFixed
+     */
+    public function setIsFixed($isFixed): static
+    {
+        $this->isFixed = $isFixed;
+
+        return $this;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getIsFixed()
+    {
+        return $this->isFixed;
+    }
+
+    /**
+     * Proxy to getIsFixed().
+     *
+     * @return bool
+     */
+    public function isFixed()
+    {
+        return $this->isFixed;
+    }
+
+    /**
+     * @param mixed[] $properties
+     */
+    public function setProperties(array $properties): static
+    {
+        $this->isChanged('properties', $properties);
+        $this->properties = $properties;
+
+        return $this;
+    }
+
+    /**
+     * @return mixed[]
+     */
+    public function getProperties(): array
+    {
+        return $this->properties;
+    }
+
+    /**
+     * @param int $order
+     */
+    public function setOrder($order): static
+    {
+        $this->isChanged('order', $order);
+        $this->order = $order;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getObject()
+    {
+        return $this->object;
+    }
+
+    public function setCharLengthLimit(?int $charLengthLimit): self
+    {
+        $this->isChanged('charLengthLimit', $charLengthLimit);
+        $this->charLengthLimit = $charLengthLimit;
+
+        return $this;
+    }
+
+    public function getCharLengthLimit(): ?int
+    {
+        return $this->charLengthLimit;
+    }
+
+    public function getCustomFieldObject(): string
+    {
+        if (!$this->customFieldObject) {
+            $this->customFieldObject = new CustomFieldObject($this);
+        }
+
+        return $this->customFieldObject->getObject();
+    }
+
+    public function setObject(?string $object): static
+    {
+        $this->isChanged('object', $object);
+        $this->object = $object;
+
+        return $this;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getOrder()
+    {
+        return $this->order;
+    }
+
+    /**
+     * @param bool $isVisible
+     */
+    public function setIsVisible($isVisible): static
+    {
+        $this->isChanged('isVisible', $isVisible);
+        $this->isVisible = $isVisible;
+
+        return $this;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getIsVisible()
+    {
+        return $this->isVisible;
+    }
+
+    /**
+     * Proxy to getIsVisible().
+     *
+     * @return bool
+     */
+    public function isVisible()
+    {
+        return $this->isVisible;
+    }
+
+    public function setIsShortVisible(?bool $isShortVisible): self
+    {
+        $isShortVisible ??= false;
+        $this->isChanged('isShortVisible', $isShortVisible);
+        $this->isShortVisible = $isShortVisible;
+
+        return $this;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getIsShortVisible()
+    {
+        return $this->isShortVisible;
+    }
+
+    /**
+     * Proxy to getIsShortVisible().
+     *
+     * @return bool
+     */
+    public function isShortVisible()
+    {
+        return $this->isShortVisible;
+    }
+
+    /**
+     * Get the unique identifer state of the field.
+     */
+    public function getIsUniqueIdentifer(): ?bool
+    {
+        return $this->isUniqueIdentifer;
+    }
+
+    /**
+     * Set the unique identifer state of the field.
+     */
+    public function setIsUniqueIdentifer(?bool $isUniqueIdentifer): static
+    {
+        if ($isUniqueIdentifer) {
+            $this->isIndex = true;
+        }
+
+        $this->isUniqueIdentifer = $this->isUniqueIdentifier = $isUniqueIdentifer;
+
+        return $this;
+    }
+
+    /**
+     * Wrapper for incorrectly spelled setIsUniqueIdentifer.
+     */
+    public function getIsUniqueIdentifier(): ?bool
+    {
+        return $this->isUniqueIdentifer;
+    }
+
+    /**
+     * Wrapper for incorrectly spelled setIsUniqueIdentifer.
+     */
+    public function setIsUniqueIdentifier(?bool $isUniqueIdentifier): static
+    {
+        return $this->setIsUniqueIdentifer($isUniqueIdentifier);
+    }
+
+    public function setAlias(?string $alias): static
+    {
+        $this->isChanged('alias', $alias);
+        $this->alias = $alias;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getAlias()
+    {
+        return $this->alias;
+    }
+
+    /**
+     * @param bool $isListable
+     */
+    public function setIsListable($isListable): static
+    {
+        $this->isChanged('isListable', $isListable);
+        $this->isListable = $isListable;
+
+        return $this;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getIsListable()
+    {
+        return $this->isListable;
+    }
+
+    /**
+     * Proxy to getIsListable().
+     *
+     * @return bool
+     */
+    public function isListable()
+    {
+        return $this->isListable;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getGroup()
+    {
+        return $this->group;
+    }
+
+    public function setGroup(?string $group): void
+    {
+        $this->group = $group;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getIsPubliclyUpdatable()
+    {
+        return $this->isPubliclyUpdatable;
+    }
+
+    public function setIsPubliclyUpdatable(?bool $isPubliclyUpdatable): void
+    {
+        $this->isPubliclyUpdatable = (bool) $isPubliclyUpdatable;
+    }
+
+    /**
+     * Workaround for mispelled isUniqueIdentifer.
+     */
+    #[ORM\PostLoad]
+    public function identifierWorkaround(): void
+    {
+        $this->isUniqueIdentifier = $this->isUniqueIdentifer;
+    }
+
+    public function isNew(): bool
+    {
+        return !(bool) $this->id;
+    }
+
+    public function getColumnIsNotCreated(): bool
+    {
+        return $this->columnIsNotCreated;
+    }
+
+    public function getColumnIsNotRemoved(): bool
+    {
+        return $this->columnIsNotRemoved;
+    }
+
+    public function setColumnIsNotCreated(): void
+    {
+        $this->columnIsNotCreated       = true;
+        $this->originalIsPublishedValue = $this->getIsPublished();
+        $this->setIsPublished(false);
+    }
+
+    public function setColumnIsNotRemoved(): void
+    {
+        $this->columnIsNotRemoved = true;
+        $this->setIsPublished(false);
+    }
+
+    public function setColumnWasCreated(): void
+    {
+        $this->columnIsNotCreated = false;
+        $this->setIsPublished($this->originalIsPublishedValue);
+    }
+
+    public function disablePublishChange(): bool
+    {
+        return 'email' === $this->alias || $this->columnIsNotCreated || $this->columnIsNotRemoved;
+    }
+
+    public function getOriginalIsPublishedValue(): bool
+    {
+        return $this->originalIsPublishedValue;
+    }
+
+    public function getCacheNamespacesToDelete(): array
+    {
+        return [self::CACHE_NAMESPACE];
+    }
+
+    public function isIsIndex(): bool
+    {
+        return $this->isIndex;
+    }
+
+    public function setIsIndex(?bool $indexable): void
+    {
+        $this->isIndex = $indexable ?? false;
+    }
+
+    public function supportsLength(): bool
+    {
+        return in_array($this->type, self::TYPES_SUPPORTING_LENGTH);
+    }
+}

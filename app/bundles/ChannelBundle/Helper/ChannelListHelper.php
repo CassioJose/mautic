@@ -1,0 +1,109 @@
+<?php
+
+namespace Mautic\ChannelBundle\Helper;
+
+use Mautic\ChannelBundle\Event\ChannelEvent;
+use Mautic\CoreBundle\Translation\Translator;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+
+final class ChannelListHelper
+{
+    /**
+     * @var array<string,string>
+     */
+    private array $channels = [];
+
+    /**
+     * @var array<string,array<string,array<string,mixed>>>
+     */
+    private array $featureChannels = [];
+
+    public function __construct(
+        private readonly EventDispatcherInterface $dispatcher,
+        private readonly Translator $translator,
+    ) {
+    }
+
+    /**
+     * Get contact channels.
+     */
+    public function getChannelList(): array
+    {
+        $channels = [];
+        foreach ($this->getChannels() as $channel => $details) {
+            $channelName            = isset($details['label']) ? $this->translator->trans($details['label']) : $this->getChannelLabel($channel);
+            $channels[$channelName] = $channel;
+        }
+
+        return $channels;
+    }
+
+    public function getFeatureChannels(string|array $features, bool $listOnly = false): array
+    {
+        $this->setupChannels();
+
+        if (!is_array($features)) {
+            $features = [$features];
+        }
+        $channels = [];
+        foreach ($features as $feature) {
+            $featureChannels = $this->featureChannels[$feature] ?? [];
+            $returnChannels  = [];
+            foreach ($featureChannels as $channel => $details) {
+                if (!isset($details['label'])) {
+                    $featureChannels[$channel]['label'] = $this->getChannelLabel($channel);
+                }
+
+                if ($listOnly) {
+                    $returnChannels[$featureChannels[$channel]['label']] = $channel;
+                } else {
+                    $returnChannels[$channel] = $featureChannels[$channel];
+                }
+            }
+            unset($featureChannels);
+            $channels[$feature] = $returnChannels;
+        }
+
+        if (1 === count($features)) {
+            return $channels[$features[0]];
+        }
+
+        return $channels;
+    }
+
+    public function getChannels(): array
+    {
+        $this->setupChannels();
+
+        return $this->channels;
+    }
+
+    public function getChannelLabel(string $channel): string
+    {
+        return match (true) {
+            $this->translator->hasId('mautic.channel.'.$channel)      => $this->translator->trans('mautic.channel.'.$channel),
+            $this->translator->hasId('mautic.'.$channel.'.'.$channel) => $this->translator->trans('mautic.'.$channel.'.'.$channel),
+            default                                                   => ucfirst($channel),
+        };
+    }
+
+    public function getName(): string
+    {
+        return 'chanel';
+    }
+
+    /**
+     * Done this way to avoid a circular dependency error with LeadModel.
+     */
+    private function setupChannels(): void
+    {
+        if ([] !== $this->channels) {
+            return;
+        }
+
+        $event                 = $this->dispatcher->dispatch(new ChannelEvent());
+        $this->channels        = $event->getChannelConfigs();
+        $this->featureChannels = $event->getFeatureChannels();
+        unset($event);
+    }
+}

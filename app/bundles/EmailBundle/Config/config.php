@@ -1,0 +1,125 @@
+<?php
+
+declare(strict_types=1);
+
+use Mautic\EmailBundle\Controller\Api\EmailApiController;
+use Mautic\EmailBundle\Entity\Email;
+use Mautic\EmailBundle\Form\Type\ConfigType;
+
+return [
+    'routes' => [
+        'api' => [
+            'mautic_api_emailstandard' => [
+                'standard_entity' => true,
+                'name'            => 'emails',
+                'path'            => '/emails',
+                'controller'      => EmailApiController::class,
+            ],
+        ],
+    ],
+    'menu' => [
+        'main' => [
+            'items' => [
+                'mautic.email.emails' => [
+                    'route'    => 'mautic_email_index',
+                    'access'   => ['email:emails:viewown', 'email:emails:viewother'],
+                    'parent'   => 'mautic.core.channels',
+                    'priority' => 100,
+                ],
+            ],
+        ],
+    ],
+    'categories' => [
+        'email' => [
+            'class' => Email::class,
+        ],
+    ],
+    'parameters' => [
+        'mailer_from_name'                                                  => 'Mautic',
+        'mailer_from_email'                                                 => 'email@yoursite.com',
+        'mailer_reply_to_email'                                             => null,
+        'mailer_return_path'                                                => null,
+        'mailer_address_length_limit'                                       => 320,
+        'mailer_append_tracking_pixel'                                      => true,
+        'mailer_convert_embed_images'                                       => false,
+        'mailer_custom_headers'                                             => [],
+        'mailer_dsn'                                                        => 'smtp://localhost:1025',
+        'unsubscribe_text'                                                  => null,
+        'webview_text'                                                      => null,
+        'unsubscribe_message'                                               => null,
+        'resubscribe_message'                                               => null,
+        'email_default_preference_center_id'                                => null,
+        'email_default_utm_source'                                          => null,
+        'email_default_utm_medium'                                          => null,
+        'email_default_utm_campaign'                                        => null,
+        'email_default_utm_content'                                         => null,
+        'monitored_email'                                                   => [
+            'general' => [
+                'address'         => null,
+                'host'            => null,
+                'port'            => '993',
+                'encryption'      => '/ssl',
+                'user'            => null,
+                'password'        => null,
+                'use_attachments' => false,
+            ],
+            'EmailBundle_bounces' => [
+                'address'           => null,
+                'host'              => null,
+                'port'              => '993',
+                'encryption'        => '/ssl',
+                'user'              => null,
+                'password'          => null,
+                'override_settings' => 0,
+                'folder'            => null,
+            ],
+            'EmailBundle_unsubscribes' => [
+                'address'           => null,
+                'host'              => null,
+                'port'              => '993',
+                'encryption'        => '/ssl',
+                'user'              => null,
+                'password'          => null,
+                'override_settings' => 0,
+                'folder'            => null,
+            ],
+            'EmailBundle_replies' => [
+                'address'           => null,
+                'host'              => null,
+                'port'              => '993',
+                'encryption'        => '/ssl',
+                'user'              => null,
+                'password'          => null,
+                'override_settings' => 0,
+                'folder'            => null,
+            ],
+        ],
+        'mailer_is_owner'                                                   => false,
+        'disable_unsubscribe_link_header'                                   => false,
+        'default_signature_text'                                            => null,
+        'email_frequency_number'                                            => 0,
+        'email_frequency_time'                                              => 'DAY',
+        'show_contact_preferences'                                          => false,
+        'show_contact_frequency'                                            => false,
+        'show_contact_pause_dates'                                          => false,
+        'show_contact_preferred_channels'                                   => false,
+        'show_contact_categories'                                           => false,
+        'show_contact_segments'                                             => false,
+        'validate_unsubscribe_emails'                                       => true,
+        'disable_trackable_urls'                                            => false,
+        'email_draft_enabled'                                               => false,
+        'theme_email_default'                                               => 'blank',
+        'mailer_memory_msg_limit'                                           => 100,
+        ConfigType::MINIFY_EMAIL_HTML          => false,
+        'bot_helper_bot_ratio_threshold'                                    => 0.6,
+        'bot_helper_time_email_threshold'                                   => 2, // seconds
+        'bot_helper_blocked_user_agents'                                    => [
+            // Example of real-world user agents used by bots:
+            'Googlebot/2.1 (+http://www.google.com/bot.html)',
+            'LinkedInBot/1.0 (compatible; Mozilla/5.0; Jakarta Commons-HttpClient/3.1 +http://www.linkedin.com)',
+        ],
+        'bot_helper_blocked_ip_addresses'                                   => [],
+        'smime_signing_enabled'                                             => false,
+        'smime_certificates_path'                                           => '%kernel.project_dir%/var/smime_certificates',
+    ],
+];

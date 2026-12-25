@@ -1,0 +1,113 @@
+<?php
+
+namespace Mautic\CampaignBundle\EventCollector\Accessor\Event;
+
+abstract class AbstractEventAccessor
+{
+    protected array $systemProperties = [
+        'label',
+        'description',
+        'formType',
+        'formTypeOptions',
+        'formTheme',
+        'timelineTemplate',
+        'connectionRestrictions',
+        'channel',
+        'channelIdField',
+    ];
+
+    private array $extraProperties;
+
+    public function __construct(
+        protected array $config,
+    ) {
+        $this->filterExtraProperties();
+    }
+
+    /**
+     * @return string
+     */
+    public function getLabel()
+    {
+        return $this->getProperty('label');
+    }
+
+    /**
+     * @return string
+     */
+    public function getDescription()
+    {
+        return $this->getProperty('description');
+    }
+
+    /**
+     * @return string
+     */
+    public function getFormType()
+    {
+        return $this->getProperty('formType');
+    }
+
+    public function getFormTypeOptions(): array
+    {
+        return $this->getProperty('formTypeOptions', []);
+    }
+
+    /**
+     * @return string
+     */
+    public function getFormTheme()
+    {
+        return $this->getProperty('formTheme');
+    }
+
+    /**
+     * @return string
+     */
+    public function getTimelineTemplate()
+    {
+        return $this->getProperty('timelineTemplate');
+    }
+
+    public function getConnectionRestrictions(): array
+    {
+        return $this->getProperty('connectionRestrictions', []);
+    }
+
+    public function getExtraProperties(): array
+    {
+        return $this->extraProperties;
+    }
+
+    /**
+     * @return string
+     */
+    public function getChannel()
+    {
+        return $this->getProperty('channel');
+    }
+
+    /**
+     * @return mixed
+     */
+    public function getChannelIdField()
+    {
+        return $this->getProperty('channelIdField');
+    }
+
+    /**
+     * @return mixed
+     */
+    protected function getProperty(string $property, ?array $default = null)
+    {
+        return $this->config[$property] ?? $default;
+    }
+
+    /**
+     * Calculate the difference in systemProperties and what was fed to the class.
+     */
+    private function filterExtraProperties(): void
+    {
+        $this->extraProperties = array_diff_key($this->config, array_flip($this->systemProperties));
+    }
+}

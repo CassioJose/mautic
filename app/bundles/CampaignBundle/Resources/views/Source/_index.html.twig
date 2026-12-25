@@ -1,0 +1,65 @@
+{#
+  Variables
+    - sourceType
+    - campaignId
+    - names
+#}
+{% set sourceType = sourceType|default(null) %}
+
+{% if update is not defined or update is empty %}
+  <div id="CampaignEvent_{{ sourceType }}" data-type="source" class="draggable position-absolute text-center list-campaign-source list-campaign-leadsource">
+{% endif %}
+<div class="campaign-event-content position-relative">
+    <div class="h5 fw-bold mb-5 campaign-source-title position-absolute start-50 translate-middle-x text-nowrap">{{'mautic.campaign.form.lead_source'|trans}}</div>
+    <div><span class="campaign-event-name d-inline-block align-middle text-truncate" title="{{ names|default(null)|e('html_attr') }}"><i class="me-5 campaign-event-icon text-center {% if 'lists' == sourceType %}ri-pie-chart-line{% else %}ri-survey-line{% endif %}"></i>{{ names|default(null) }}</span></div>
+</div>
+
+{% if update is not defined or update is empty %}
+  <div class="campaign-event-buttons position-absolute hide">
+    {% include '@MauticCore/Helper/button.html.twig' with {
+      buttons: [
+          {
+              href: path('mautic_campaignsource_action', {
+                  'objectAction': 'edit',
+                  'objectId': campaignId,
+                  'sourceType': sourceType
+              }),
+              variant: 'secondary',
+              icon: 'ri-edit-line',
+              size: 'xs',
+              icon_only: true,
+              label: 'mautic.campaign.event.edit.btn.tooltip'|trans,
+              attributes: {
+                  'data-toggle': 'ajaxmodal',
+                  'data-prevent-dismiss': 'true',
+                  'data-target': '#CampaignEventModal',
+                  'data-method': 'POST',
+                  'class': 'btn-edit'
+              }
+          },
+          {
+              href: path('mautic_campaignsource_action', {
+                  'objectAction': 'delete',
+                  'objectId': campaignId,
+                  'sourceType': sourceType
+              }),
+              variant: 'primary',
+              danger: true,
+              icon: 'ri-close-line',
+              size: 'xs',
+              icon_only: true,
+              label: 'mautic.campaign.event.remove.btn.tooltip'|trans,
+              attributes: {
+                  'data-toggle': 'ajax-delete',
+                  'data-target': 'CampaignEvent_' ~ sourceType,
+                  'data-ignore-formexit': 'true',
+                  'data-method': 'POST',
+                  'data-hide-loadingbar': 'true',
+                  'class': 'btn-delete'
+              }
+          }
+      ]
+  } %}
+  </div>
+</div>
+{% endif %}

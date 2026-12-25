@@ -1,0 +1,37 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\SmsBundle\EventListener;
+
+use Mautic\CoreBundle\DTO\GlobalSearchFilterDTO;
+use Mautic\CoreBundle\Event as MauticEvents;
+use Mautic\CoreBundle\Service\GlobalSearch;
+use Mautic\SmsBundle\Model\SmsModel;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+
+final readonly class SearchSubscriber
+{
+    public function __construct(
+        private SmsModel $model,
+        private GlobalSearch $globalSearch,
+    ) {
+    }
+
+    #[AsEventListener(
+        event: MauticEvents\GlobalSearchEvent::class,
+    )]
+    public function onGlobalSearch(MauticEvents\GlobalSearchEvent $event): void
+    {
+        $filterDTO = new GlobalSearchFilterDTO($event->getSearchString());
+        $results   = $this->globalSearch->performSearch(
+            $filterDTO,
+            $this->model,
+            '@MauticSms/SubscribedEvents/Search/global.html.twig'
+        );
+
+        if ([] !== $results) {
+            $event->addResults('mautic.sms.smses.header', $results);
+        }
+    }
+}

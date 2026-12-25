@@ -1,0 +1,77 @@
+<?php
+
+namespace Mautic\CoreBundle\Helper;
+
+final readonly class BundleHelper
+{
+    /**
+     * @var mixed[]
+     */
+    private array $allBundles;
+
+    /**
+     * @param mixed[] $coreBundles
+     * @param mixed[] $pluginBundles
+     */
+    public function __construct(
+        private array $coreBundles,
+        private array $pluginBundles,
+    ) {
+        $this->allBundles    = array_merge($coreBundles, $pluginBundles);
+    }
+
+    /**
+     * @return mixed[]
+     */
+    public function getMauticBundles(bool $includePlugins = true): array
+    {
+        return $includePlugins ? $this->allBundles : $this->coreBundles;
+    }
+
+    /**
+     * Get's an array of details for enabled Mautic plugins.
+     */
+    public function getPluginBundles(): array
+    {
+        return $this->pluginBundles;
+    }
+
+    /**
+     * Gets an array of a specific bundle's config settings.
+     *
+     * @return mixed
+     *
+     * @throws \Exception
+     */
+    public function getBundleConfig(string $bundleName, string $configKey = '', bool $includePlugins = false)
+    {
+        // get the configs
+        $configFiles = $this->getMauticBundles($includePlugins);
+
+        // if no bundle name specified we throw
+        if (!$bundleName) {
+            throw new \Exception('Bundle name not supplied');
+        }
+
+        // check for the bundle config requested actually exists
+        if (!array_key_exists($bundleName, $configFiles)) {
+            throw new \Exception('Bundle '.$bundleName.' does not exist');
+        }
+
+        // get the specific bundle's configurations
+        $bundleConfig = $configFiles[$bundleName]['config'];
+
+        // no config key supplied so just return the bundle's config
+        if (!$configKey) {
+            return $bundleConfig;
+        }
+
+        // check that the key exists
+        if (!array_key_exists($configKey, $bundleConfig)) {
+            throw new \Exception('Key '.$configKey.' does not exist in bundle '.$bundleName);
+        }
+
+        // we didn't throw so we can send the key value
+        return $bundleConfig[$configKey];
+    }
+}

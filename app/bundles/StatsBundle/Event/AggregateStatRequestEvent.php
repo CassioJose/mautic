@@ -1,0 +1,80 @@
+<?php
+
+namespace Mautic\StatsBundle\Event;
+
+use Mautic\StatsBundle\Aggregate\Collection\StatCollection;
+use Mautic\StatsBundle\Event\Options\FetchOptions;
+use Symfony\Contracts\EventDispatcher\Event;
+
+final class AggregateStatRequestEvent extends Event
+{
+    private readonly StatCollection $statCollection;
+
+    public function __construct(
+        private readonly string $statName,
+        private readonly \DateTime $fromDateTime,
+        private readonly \DateTime $toDateTime,
+        private readonly FetchOptions $options,
+    ) {
+        $this->statCollection = new StatCollection();
+    }
+
+    /**
+     * Note if the listener handled collecting these stats.
+     */
+    public function statsCollected(): void
+    {
+        $this->stopPropagation();
+    }
+
+    public function getStatName(): string
+    {
+        return $this->statName;
+    }
+
+    public function getFromDateTime(): \DateTime
+    {
+        return $this->fromDateTime;
+    }
+
+    public function getToDateTime(): \DateTime
+    {
+        return $this->toDateTime;
+    }
+
+    public function getOptions(): FetchOptions
+    {
+        return $this->options;
+    }
+
+    public function getStatCollection(): StatCollection
+    {
+        return $this->statCollection;
+    }
+
+    /**
+     * @param string $context
+     */
+    public function checkContext($context): bool
+    {
+        return $this->statName === $context;
+    }
+
+    public function checkContexts(array $contexts): bool
+    {
+        return in_array($this->statName, $contexts, true);
+    }
+
+    /**
+     * @param string $prefix
+     */
+    public function checkContextPrefix($prefix): bool
+    {
+        return str_starts_with($this->statName, $prefix);
+    }
+
+    public function checkContextPrefixes(array $prefixes): bool
+    {
+        return array_any($prefixes, fn ($string): bool => str_starts_with($this->statName, $string));
+    }
+}

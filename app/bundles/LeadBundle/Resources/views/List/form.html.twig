@@ -1,0 +1,103 @@
+{#
+  Variables
+    - form
+#}
+{% form_theme form with [
+      '@MauticLead/FormTheme/Filter/_leadlist_filters_entry_widget.html.twig',
+      '@MauticLead/FormTheme/Filter/_leadlist_filters_widget.html.twig',
+] %}
+
+{% extends '@MauticCore/Default/content.html.twig' %}
+
+{% block mauticContent %}leadlist{% endblock %}
+
+{% block headerTitle %}
+  {% if form.vars.data.id is not empty %}
+      {{- 'mautic.lead.list.header.edit'|trans({'%name%': form.vars.data.name}) -}}
+  {% else %}
+      {{- 'mautic.lead.list.header.new'|trans -}}
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+{% set index = form.filters.vars.value|length > 0 ? max(form.filters.vars.value|keys) : 0 %}
+{{ form_start(form) }}
+<div class="box-layout">
+    <div class="col-md-9 height-auto">
+        <div class="row">
+            <div class="col-xs-12">
+                {% set tabsviewsform = [] %}
+                {% set tabsviewsformContent0 %}
+                        <div class="row">
+                            <div class="col-md-6">
+                                {{ form_row(form.name) }}
+                            </div>
+                            <div class="col-md-6">
+                                {{ form_row(form.alias) }}
+                            </div>
+                            <div class="col-md-6">
+                                {{ form_row(form.publicName) }}
+                            </div>
+                        </div>
+                        <div class="row">
+                            <div class="col-xs-12">
+                                {{ form_row(form.description) }}
+                            </div>
+                        </div>
+
+                {% endset %}
+                {% set tabsviewsform = tabsviewsform|merge([{'id': 'details', 'label': 'mautic.core.details', 'content': tabsviewsformContent0, 'className': 'p-16', 'hasError': formContainsErrors(form, ['filters'])}]) %}
+                {% set tabsviewsformContent1 %}
+                        <div class="alert alert-info"><p>{{ 'mautic.lead.lead.segment.filter.info'|trans }}</p></div>
+                        <div class="form-group">
+                            <div class="available-filters mb-16 ps-0 col-md-4" data-prototype="{{ form_widget(form.filters.vars.prototype)|e }}" data-index="{{ index + 1 }}">
+                                                <select class="chosen form-control" id="available_segment_filters" aria-label="{{ 'mautic.core.filters'|trans|e('html_attr') }}">
+                                    <option value=""></option>
+                                    {% for object, field in form.vars.fields %}
+                                      {% set header = translatorHasId('mautic.lead.' ~ object) ? ('mautic.lead.' ~ object)|trans : object|trans %}
+                                      <optgroup label="{{ header }}">
+                                          {% for value, params in field %}
+                                              {% set operators = params.operators is not empty ? params.operators|json_encode() : '{}' %}
+                                              {% set objectLabel = translatorHasId('mautic.lead_list.filter.' ~ object) ? ('mautic.lead_list.filter.' ~ object)|trans : object|trans  %}
+                                              {% set label =  'mautic.lead_list.filter.field.label'|trans({'%object%': objectLabel, '%field%': params.label|capitalize|trans }) %}
+                                              <option value="{{ value|e }}"
+                                                      id="available_{{ object }}_{{ value }}"
+                                                      data-field-label="{{ label }}"
+                                                      data-field-object="{{ object }}"
+                                                      data-field-type="{{ params.properties.type }}"
+                                                      data-field-operators="{{ operators|e }}"
+                                                      data-field-icon="{{ params.iconClass|default('') }}"
+                                                      class="segment-filter {{ params.iconClass|default('') }}">
+                                                      {{ params.label|trans }}
+                                              </option>
+                                          {% endfor %}
+                                      </optgroup>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="clearfix"></div>
+                        </div>
+                        <div class="selected-filters" id="leadlist_filters">
+                            {{ form_errors(form.filters) }}
+                            {{ form_widget(form.filters) }}
+                        </div>
+
+                {% endset %}
+                {% set tabsviewsform = tabsviewsform|merge([{'id': 'filters', 'label': 'mautic.core.filters', 'content': tabsviewsformContent1, 'className': 'p-16', 'itemAttributes': {'data-bs-toggle': 'tooltip', 'title': '', 'data-bs-placement': 'top', 'data-bs-title': 'mautic.lead.lead.segment.add.help'|trans}, 'hasError': formContainsErrors(form.filters)}]) %}
+                {{ include('@MauticCore/Components/tabs.html.twig', {'tabs': tabsviewsform, 'variant': 'contained'}) }}
+
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3 height-auto border-start">
+        <div class="pe-24 ps-24 pt-16 pb-16">
+            {{ form_row(form.category) }}
+            {{ form_row(form.projects) }}
+            {{ form_row(form.isGlobal) }}
+            {{ form_row(form.isPreferenceCenter) }}
+            {{ form_row(form.isPublished) }}
+        </div>
+    </div>
+</div>
+{{ form_end(form) }}
+{% endblock %}

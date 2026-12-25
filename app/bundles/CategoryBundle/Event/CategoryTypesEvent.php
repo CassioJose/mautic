@@ -1,0 +1,47 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\CategoryBundle\Event;
+
+use Mautic\CoreBundle\Event\CommonEvent;
+
+final class CategoryTypesEvent extends CommonEvent
+{
+    private array $types = [];
+
+    /**
+     * Returns the array of Category Types.
+     */
+    public function getCategoryTypes(): array
+    {
+        if (!array_key_exists('global', $this->types)) {
+            // Alphabetize once
+            asort($this->types);
+
+            $this->types = array_merge(
+                ['global' => 'mautic.category.global'],
+                $this->types
+            );
+        }
+
+        return $this->types;
+    }
+
+    /**
+     * Adds the category type and label.
+     *
+     * @param string $type
+     * @param string $label
+     */
+    public function addCategoryType($type, $label = null): void
+    {
+        if (is_int($type)) {
+            $type = $label;
+        }
+
+        $label ??= 'mautic.'.$type.'.'.$type;
+
+        $this->types[$type] = $label;
+    }
+}

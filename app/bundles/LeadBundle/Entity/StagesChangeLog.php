@@ -1,0 +1,141 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\LeadBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\StageBundle\Entity\Stage;
+
+#[ORM\Entity(repositoryClass: StagesChangeLogRepository::class)]
+#[ORM\Table(name: 'lead_stages_change_log')]
+#[ORM\Index(name: 'lead_stages_change_log_date_added', columns: ['date_added'])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+class StagesChangeLog
+{
+    /**
+     * @var int
+     */
+    #[ORM\Id]
+    #[ORM\Column(type: 'integer', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    /**
+     * @var Lead
+     */
+    #[ORM\ManyToOne(targetEntity: Lead::class, inversedBy: 'stageChangeLog')]
+    #[ORM\JoinColumn(name: 'lead_id', nullable: false, onDelete: 'CASCADE')]
+    private $lead;
+
+    #[ORM\ManyToOne(targetEntity: Stage::class)]
+    #[ORM\JoinColumn(name: 'stage_id', onDelete: 'CASCADE')]
+    private ?Stage $stage = null;
+
+    /**
+     * @var string
+     */
+    #[ORM\Column(name: 'event_name', type: 'string', length: 191)]
+    private $eventName;
+
+    /**
+     * @var string
+     */
+    #[ORM\Column(name: 'action_name', type: 'string', length: 191)]
+    private $actionName;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_added', type: 'datetime')]
+    private $dateAdded;
+
+    /**
+     * @return int
+     */
+    public function getId()
+    {
+        return $this->id;
+    }
+
+    /**
+     * @param string $eventName
+     */
+    public function setEventName($eventName): static
+    {
+        $this->eventName = $eventName;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getEventName()
+    {
+        return $this->eventName;
+    }
+
+    /**
+     * @param string $actionName
+     */
+    public function setActionName($actionName): static
+    {
+        $this->actionName = $actionName;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getActionName()
+    {
+        return $this->actionName;
+    }
+
+    /**
+     * @param \DateTime $dateAdded
+     */
+    public function setDateAdded($dateAdded): static
+    {
+        $this->dateAdded = $dateAdded;
+
+        return $this;
+    }
+
+    /**
+     * @return \DateTimeInterface
+     */
+    public function getDateAdded()
+    {
+        return $this->dateAdded;
+    }
+
+    public function setLead(Lead $lead): static
+    {
+        $this->lead = $lead;
+
+        return $this;
+    }
+
+    /**
+     * @return Lead
+     */
+    public function getLead()
+    {
+        return $this->lead;
+    }
+
+    public function setStage(Stage $stage): static
+    {
+        $this->stage = $stage;
+
+        return $this;
+    }
+
+    public function getStage(): ?Stage
+    {
+        return $this->stage;
+    }
+}

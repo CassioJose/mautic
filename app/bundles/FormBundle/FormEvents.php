@@ -1,0 +1,57 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\FormBundle;
+
+/**
+ * Events available for FormBundle.
+ */
+final class FormEvents
+{
+    /**
+     * The mautic.on_form_validate event is dispatched when a form is validated.
+     *
+     * The event listener receives a Mautic\FormBundle\Event\ValidationEvent instance.
+     */
+    public const string ON_FORM_VALIDATE = 'mautic.on_form_validate';
+
+    /**
+     * The mautic.form_on_submit event is dispatched when a new submission is fired.
+     *
+     * The event listener receives a Mautic\FormBundle\Event\SubmissionEvent instance.
+     */
+    public const string FORM_ON_SUBMIT = 'mautic.form_on_submit';
+
+    /**
+     * The mautic.form.on_campaign_trigger_condition event is fired when the campaign condition triggers.
+     *
+     * The event listener receives a
+     * Mautic\CampaignBundle\Event\ConditionEvent
+     */
+    public const string ON_CAMPAIGN_TRIGGER_CONDITION = 'mautic.form.on_campaign_trigger_condition';
+
+    /**
+     * The mautic.form.on_campaign_trigger_decision event is fired when the campaign decision triggers.
+     *
+     * The event listener receives a
+     * Mautic\CampaignBundle\Event\DecisionEvent
+     */
+    public const string ON_CAMPAIGN_TRIGGER_DECISION = 'mautic.form.on_campaign_trigger_decision';
+
+    /**
+     * The mautic.form.on_execute_submit_action event is dispatched to excecute the form submit actions.
+     *
+     * The event listener receives a
+     * Mautic\FormBundle\Event\SubmissionEvent
+     */
+    public const string ON_EXECUTE_SUBMIT_ACTION = 'mautic.form.on_execute_submit_action';
+
+    /**
+     * The mautic.form.on_submission_rate_winner event is fired when there is a need to determine submission rate winner.
+     *
+     * The event listener receives a
+     * Mautic\CoreBundles\Event\DetermineWinnerEvent
+     */
+    public const string ON_DETERMINE_SUBMISSION_RATE_WINNER = 'mautic.form.on_submission_rate_winner';
+}

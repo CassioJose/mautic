@@ -1,0 +1,185 @@
+<?php
+
+namespace Mautic\CampaignBundle\EventListener;
+
+use DateTime;
+use Mautic\CampaignBundle\CampaignEvents;
+use Mautic\CampaignBundle\Entity\Campaign;
+use Mautic\CampaignBundle\Entity\Event;
+use Mautic\CampaignBundle\Entity\EventRepository;
+use Mautic\CampaignBundle\Entity\LeadRepository;
+use Mautic\CampaignBundle\Event\CampaignBuilderEvent;
+use Mautic\CampaignBundle\Event\PendingEvent;
+use Mautic\CampaignBundle\Executioner\Dispatcher\Exception\LogNotProcessedException;
+use Mautic\CampaignBundle\Executioner\Dispatcher\Exception\LogPassedAndFailedException;
+use Mautic\CampaignBundle\Executioner\EventExecutioner;
+use Mautic\CampaignBundle\Executioner\Exception\CannotProcessEventException;
+use Mautic\CampaignBundle\Executioner\Scheduler\EventScheduler;
+use Mautic\CampaignBundle\Executioner\Scheduler\Exception\NotSchedulableException;
+use Mautic\CampaignBundle\Form\Type\CampaignEventJumpToEventType;
+use Mautic\CoreBundle\Event\EntityPostSave;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Contracts\Translation\TranslatorInterface;
+
+final readonly class CampaignActionJumpToEventSubscriber
+{
+    public const string EVENT_NAME = 'campaign.jump_to_event';
+
+    public function __construct(
+        private EventRepository $eventRepository,
+        private EventExecutioner $eventExecutioner,
+        private TranslatorInterface $translator,
+        private LeadRepository $leadRepository,
+        private EventScheduler $eventScheduler,
+    ) {
+    }
+
+    /**
+     * Add event triggers and actions.
+     */
+    #[AsEventListener(
+        event: CampaignBuilderEvent::class,
+    )]
+    public function onCampaignBuild(CampaignBuilderEvent $event): void
+    {
+        // Add action to jump to another event in the campaign flow.
+        $event->addAction(self::EVENT_NAME, [
+            'label'                  => 'mautic.campaign.event.jump_to_event',
+            'description'            => 'mautic.campaign.event.jump_to_event_descr',
+            'formType'               => CampaignEventJumpToEventType::class,
+            'template'               => '@MauticCampaign/Event/jump.html.twig',
+            'batchEventName'         => CampaignEvents::ON_EVENT_JUMP_TO_EVENT,
+            'connectionRestrictions' => [
+                'target' => [
+                    Event::TYPE_DECISION  => ['none'],
+                    Event::TYPE_ACTION    => ['none'],
+                    Event::TYPE_CONDITION => ['none'],
+                ],
+            ],
+        ]);
+    }
+
+    /**
+     * Process campaign.jump_to_event actions.
+     *
+     * @throws LogNotProcessedException
+     * @throws LogPassedAndFailedException
+     * @throws CannotProcessEventException
+     * @throws NotSchedulableException
+     */
+    #[AsEventListener(
+        event: CampaignEvents::ON_EVENT_JUMP_TO_EVENT,
+    )]
+    public function onJumpToEvent(PendingEvent $campaignEvent): void
+    {
+        $event      = $campaignEvent->getEvent();
+        $jumpTarget = $this->getJumpTargetForEvent($event, 'e.id');
+
+        if (!$jumpTarget instanceof Event) {
+            // Target event has been removed.
+            $pending  = $campaignEvent->getPending();
+            $contacts = $campaignEvent->getContacts();
+            foreach ($contacts as $logId => $contact) {
+                // Pass with an error for the UI.
+                $campaignEvent->passWithError(
+                    $pending->get($logId),
+                    $this->translator->trans('mautic.campaign.campaign.jump_to_event.target_not_exist')
+                );
+            }
+        } else {
+            $contacts = $campaignEvent->getContactsKeyedById();
+
+            // Increment the campaign rotation for the given contacts and current campaign
+            $this->leadRepository->incrementCampaignRotationForContacts(
+                $contacts->getKeys(),
+                $event->getCampaign()->getId()
+            );
+
+            // Schedule the jump action as per configuration, if any.
+            $executionDate       = $event->getTriggerDate() ?? new DateTime();
+            $targetExecutionDate = $this->eventScheduler->getExecutionDateTime($jumpTarget, $executionDate);
+            if ($this->eventScheduler->shouldScheduleEvent($jumpTarget, $targetExecutionDate, $executionDate)) {
+                $this->eventScheduler->schedule($jumpTarget, $targetExecutionDate, $contacts);
+            } else {
+                $this->eventExecutioner->executeForContacts($jumpTarget, $contacts);
+            }
+
+            $campaignEvent->passRemaining();
+        }
+    }
+
+    /**
+     * Update campaign events.
+     *
+     * This block specifically handles the campaign.jump_to_event properties
+     * to ensure that it has the actual ID and not the temp_id as the
+     * target for the jump.
+     */
+    #[AsEventListener(
+        priority: 1
+    )]
+    public function processCampaignEventsAfterSave(EntityPostSave $campaignEvent): void
+    {
+        $campaign = $campaignEvent->getEntity();
+        if (!$campaign instanceof Campaign) {
+            return;
+        }
+
+        $events   = $campaign->getEvents();
+        $toSave   = [];
+
+        foreach ($events as $event) {
+            if (self::EVENT_NAME !== $event->getType()) {
+                continue;
+            }
+
+            $jumpTarget = $this->getJumpTargetForEvent($event, 'e.tempId');
+
+            if ($jumpTarget instanceof Event) {
+                $event->setProperties(array_merge(
+                    $event->getProperties(),
+                    [
+                        'jumpToEvent' => $jumpTarget->getId(),
+                    ]
+                ));
+
+                $toSave[] = $event;
+            }
+        }
+
+        if (count($toSave)) {
+            $this->eventRepository->saveEntities($toSave);
+        }
+    }
+
+    /**
+     * Inspect a jump event and get its target.
+     */
+    private function getJumpTargetForEvent(Event $event, string $column): ?Event
+    {
+        $properties  = $event->getProperties();
+        $jumpToEvent = $this->eventRepository->getEntities([
+            'ignore_paginator' => true,
+            'filter'           => [
+                'force' => [
+                    [
+                        'column' => $column,
+                        'value'  => $properties['jumpToEvent'],
+                        'expr'   => 'eq',
+                    ],
+                    [
+                        'column' => 'e.campaign',
+                        'value'  => $event->getCampaign(),
+                        'expr'   => 'eq',
+                    ],
+                ],
+            ],
+        ]);
+
+        if (count($jumpToEvent)) {
+            return $jumpToEvent[0];
+        }
+
+        return null;
+    }
+}

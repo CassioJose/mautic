@@ -1,0 +1,67 @@
+<?php
+
+namespace Mautic\CoreBundle\Event;
+
+use Mautic\CoreBundle\Menu\MenuHelper;
+use Symfony\Contracts\EventDispatcher\Event;
+
+final class MenuEvent extends Event
+{
+    private array $menuItems = ['children' => []];
+
+    public function __construct(
+        private readonly MenuHelper $helper,
+        private readonly string $type = 'main',
+    ) {
+    }
+
+    public function setMenuItems(array $menuItems): void
+    {
+        $this->menuItems = $menuItems;
+    }
+
+    /**
+     * Add items to the menu.
+     *
+     * @param array<string, mixed> $menuItems
+     */
+    public function addMenuItems(array $menuItems): void
+    {
+        $defaultPriority = $menuItems['priority'] ?? 9999;
+        $items           = $menuItems['items'] ?? $menuItems;
+
+        $isNamedMenu = isset($items['name']);
+        if (!$isNamedMenu) {
+            $this->helper->createMenuStructure($items, 0, $defaultPriority, $this->type);
+
+            $this->menuItems['children'] = array_merge_recursive($this->menuItems['children'], $items);
+        } else {
+            // make sure the root does not override the children
+            if (isset($this->menuItems['children'])) {
+                if (isset($items['children'])) {
+                    $items['children'] = array_merge_recursive($this->menuItems['children'], $items['children']);
+                } else {
+                    $items['children'] = $this->menuItems['children'];
+                }
+            }
+            $this->menuItems = $items;
+        }
+    }
+
+    /**
+     * Return the menu items.
+     */
+    public function getMenuItems(): array
+    {
+        $this->helper->placeOrphans($this->menuItems['children'], true, 1, $this->type);
+        $this->helper->sortByPriority($this->menuItems['children']);
+        $this->helper->resetOrphans($this->type);
+
+        return $this->menuItems;
+    }
+
+    public function getType(): string
+    {
+        return $this->type;
+    }
+}

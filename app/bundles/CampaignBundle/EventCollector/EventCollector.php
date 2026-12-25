@@ -1,0 +1,81 @@
+<?php
+
+namespace Mautic\CampaignBundle\EventCollector;
+
+use Mautic\CampaignBundle\Entity\Event;
+use Mautic\CampaignBundle\Event\CampaignBuilderEvent;
+use Mautic\CampaignBundle\EventCollector\Accessor\Event\AbstractEventAccessor;
+use Mautic\CampaignBundle\EventCollector\Accessor\EventAccessor;
+use Mautic\CampaignBundle\EventCollector\Builder\ConnectionBuilder;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Symfony\Contracts\Translation\TranslatorInterface;
+
+final class EventCollector
+{
+    private array $eventsArray = [];
+
+    private ?EventAccessor $events = null;
+
+    public function __construct(
+        private readonly TranslatorInterface $translator,
+        private readonly EventDispatcherInterface $dispatcher,
+    ) {
+    }
+
+    public function getEvents(): EventAccessor
+    {
+        if ([] === $this->eventsArray) {
+            $this->buildEventList();
+        }
+
+        if (!$this->events instanceof EventAccessor) {
+            $this->events = new EventAccessor($this->eventsArray);
+        }
+
+        return $this->events;
+    }
+
+    public function getEventConfig(Event $event): AbstractEventAccessor
+    {
+        return $this->getEvents()->getEvent($event->getEventType(), $event->getType());
+    }
+
+    /**
+     * Deprecated support for pre 2.13.
+     *
+     * @deprecated 2.13.0 to be removed in 3.0
+     *
+     * @param string|null $type
+     *
+     * @return array|mixed
+     */
+    public function getEventsArray($type = null)
+    {
+        if ([] === $this->eventsArray) {
+            $this->buildEventList();
+        }
+
+        if (null !== $type) {
+            if (!isset($this->eventsArray[$type])) {
+                throw new \InvalidArgumentException("{$type} not found as array key");
+            }
+
+            return $this->eventsArray[$type];
+        }
+
+        return $this->eventsArray;
+    }
+
+    private function buildEventList(): void
+    {
+        // build them
+        $event  = new CampaignBuilderEvent($this->translator);
+        $this->dispatcher->dispatch($event);
+
+        $this->eventsArray[Event::TYPE_ACTION]    = $event->getActions();
+        $this->eventsArray[Event::TYPE_CONDITION] = $event->getConditions();
+        $this->eventsArray[Event::TYPE_DECISION]  = $event->getDecisions();
+
+        $this->eventsArray['connectionRestrictions'] = ConnectionBuilder::buildRestrictionsArray($this->eventsArray);
+    }
+}

@@ -1,0 +1,591 @@
+<?php
+
+namespace Mautic\PageBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\ApiBundle\Serializer\Driver\ApiMetadataDriver;
+use Mautic\CoreBundle\Entity\IpAddress;
+use Mautic\EmailBundle\Entity\Email;
+use Mautic\LeadBundle\Entity\Lead;
+use Mautic\LeadBundle\Entity\LeadDevice;
+use Mautic\PageBundle\Validator\PageHit;
+
+#[ORM\Entity(repositoryClass: HitRepository::class)]
+#[ORM\Table(name: self::TABLE_NAME)]
+#[ORM\Index(name: 'page_hit_tracking_search', columns: ['tracking_id'])]
+#[ORM\Index(name: 'page_hit_code_search', columns: ['code'])]
+#[ORM\Index(name: 'page_hit_source_search', columns: ['source', 'source_id'])]
+#[ORM\Index(name: 'date_hit_left_index', columns: ['date_hit', 'date_left'])]
+#[ORM\Index(name: 'page_hit_url', columns: ['url'], options: ['lengths' => [0 => 128]])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+#[PageHit]
+class Hit
+{
+    public const string TABLE_NAME = 'page_hits';
+
+    /**
+     * @var int|string
+     */
+    #[ORM\Id]
+    #[ORM\Column(type: 'bigint', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_hit', type: 'datetime')]
+    private $dateHit;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_left', type: 'datetime', nullable: true)]
+    private $dateLeft;
+
+    #[ORM\ManyToOne(targetEntity: Page::class)]
+    #[ORM\JoinColumn(name: 'page_id', onDelete: 'SET NULL')]
+    private ?Page $page = null;
+
+    #[ORM\ManyToOne(targetEntity: Redirect::class)]
+    #[ORM\JoinColumn(name: 'redirect_id', onDelete: 'SET NULL')]
+    private ?Redirect $redirect = null;
+
+    #[ORM\ManyToOne(targetEntity: Email::class)]
+    #[ORM\JoinColumn(name: 'email_id', onDelete: 'SET NULL')]
+    private ?Email $email = null;
+
+    #[ORM\ManyToOne(targetEntity: Lead::class)]
+    #[ORM\JoinColumn(name: 'lead_id', onDelete: 'SET NULL')]
+    private ?Lead $lead = null;
+
+    #[ORM\ManyToOne(targetEntity: IpAddress::class, cascade: ['persist', 'detach'])]
+    #[ORM\JoinColumn(name: 'ip_id', onDelete: 'SET NULL')]
+    private ?IpAddress $ipAddress = null;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $country;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $region;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $city;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $isp;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $organization;
+
+    /**
+     * @var int
+     */
+    #[ORM\Column(type: 'integer')]
+    private $code;
+
+    #[ORM\Column(type: 'text', nullable: true)]
+    private ?string $referer = null;
+
+    #[ORM\Column(type: 'text', nullable: true)]
+    private ?string $url = null;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(name: 'url_title', type: 'string', length: 191, nullable: true)]
+    private $urlTitle;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(name: 'user_agent', type: 'text', nullable: true)]
+    private $userAgent;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(name: 'remote_host', type: 'string', length: 191, nullable: true)]
+    private $remoteHost;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(name: 'page_language', type: 'string', length: 191, nullable: true)]
+    private $pageLanguage;
+
+    /**
+     * @var array<string>
+     */
+    #[ORM\Column(name: 'browser_languages', type: 'array', nullable: true)]
+    private $browserLanguages = [];
+
+    /**
+     * @var string
+     */
+    #[ORM\Column(name: 'tracking_id', type: 'string', length: 191)]
+    private $trackingId;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $source;
+
+    /**
+     * @var int|null
+     */
+    #[ORM\Column(name: 'source_id', type: 'integer', nullable: true)]
+    private $sourceId;
+
+    /**
+     * @var array
+     */
+    #[ORM\Column(type: 'array', nullable: true)]
+    private $query = [];
+
+    #[ORM\ManyToOne(targetEntity: LeadDevice::class, cascade: ['persist'])]
+    #[ORM\JoinColumn(name: 'device_id', onDelete: 'SET NULL')]
+    private ?LeadDevice $device = null;
+
+    /**
+     * Prepares the metadata for API usage.
+     */
+    public static function loadApiMetadata(ApiMetadataDriver $metadata): void
+    {
+        $metadata->setGroupPrefix('hit')
+            ->addProperties(
+                [
+                    'id',
+                    'dateHit',
+                    'dateLeft',
+                    'page',
+                    'redirect',
+                    'email',
+                    'lead',
+                    'ipAddress',
+                    'country',
+                    'region',
+                    'city',
+                    'isp',
+                    'organization',
+                    'code',
+                    'referer',
+                    'url',
+                    'urlTitle',
+                    'userAgent',
+                    'remoteHost',
+                    'pageLanguage',
+                    'browserLanguages',
+                    'trackingId',
+                    'source',
+                    'sourceId',
+                    'query',
+                ]
+            )
+            ->build();
+    }
+
+    public function getId(): int
+    {
+        return (int) $this->id;
+    }
+
+    /**
+     * @param \DateTime $dateHit
+     */
+    public function setDateHit($dateHit): static
+    {
+        $this->dateHit = $dateHit;
+
+        return $this;
+    }
+
+    /**
+     * @return \DateTimeInterface
+     */
+    public function getDateHit()
+    {
+        return $this->dateHit;
+    }
+
+    /**
+     * @return \DateTimeInterface
+     */
+    public function getDateLeft()
+    {
+        return $this->dateLeft;
+    }
+
+    /**
+     * @param \DateTime $dateLeft
+     */
+    public function setDateLeft($dateLeft): static
+    {
+        $this->dateLeft = $dateLeft;
+
+        return $this;
+    }
+
+    /**
+     * @param string $country
+     */
+    public function setCountry($country): static
+    {
+        $this->country = $country;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getCountry()
+    {
+        return $this->country;
+    }
+
+    /**
+     * @param string $region
+     */
+    public function setRegion($region): static
+    {
+        $this->region = $region;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getRegion()
+    {
+        return $this->region;
+    }
+
+    /**
+     * @param string $city
+     */
+    public function setCity($city): static
+    {
+        $this->city = $city;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getCity()
+    {
+        return $this->city;
+    }
+
+    /**
+     * @param string $isp
+     */
+    public function setIsp($isp): static
+    {
+        $this->isp = $isp;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getIsp()
+    {
+        return $this->isp;
+    }
+
+    /**
+     * @param string $organization
+     */
+    public function setOrganization($organization): static
+    {
+        $this->organization = $organization;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getOrganization()
+    {
+        return $this->organization;
+    }
+
+    public function setCode(int $code): static
+    {
+        $this->code = $code;
+
+        return $this;
+    }
+
+    /**
+     * @return int
+     */
+    public function getCode()
+    {
+        return $this->code;
+    }
+
+    public function setReferer(?string $referer): static
+    {
+        $this->referer = $referer;
+
+        return $this;
+    }
+
+    public function getReferer(): ?string
+    {
+        return $this->referer;
+    }
+
+    public function setUrl(string $url): static
+    {
+        $this->url = $url;
+
+        return $this;
+    }
+
+    public function getUrl(): ?string
+    {
+        return $this->url;
+    }
+
+    public function setUrlTitle(string $urlTitle): static
+    {
+        $urlTitle       = mb_strlen($urlTitle) <= 191 ? $urlTitle : mb_substr($urlTitle, 0, 191);
+        $this->urlTitle = $urlTitle;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getUrlTitle()
+    {
+        return $this->urlTitle;
+    }
+
+    /**
+     * @param string $userAgent
+     */
+    public function setUserAgent($userAgent): static
+    {
+        $this->userAgent = $userAgent;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getUserAgent()
+    {
+        return $this->userAgent;
+    }
+
+    /**
+     * @param string $remoteHost
+     */
+    public function setRemoteHost($remoteHost): static
+    {
+        $this->remoteHost = $remoteHost;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getRemoteHost()
+    {
+        return $this->remoteHost;
+    }
+
+    public function setPage(?Page $page = null): static
+    {
+        $this->page = $page;
+
+        return $this;
+    }
+
+    public function getPage(): ?Page
+    {
+        return $this->page;
+    }
+
+    public function setIpAddress(IpAddress $ipAddress): static
+    {
+        $this->ipAddress = $ipAddress;
+
+        return $this;
+    }
+
+    public function getIpAddress(): ?IpAddress
+    {
+        return $this->ipAddress;
+    }
+
+    public function setTrackingId(string $trackingId): static
+    {
+        $this->trackingId = $trackingId;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getTrackingId()
+    {
+        return $this->trackingId;
+    }
+
+    /**
+     * @param string $pageLanguage
+     */
+    public function setPageLanguage($pageLanguage): static
+    {
+        $this->pageLanguage = $pageLanguage;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getPageLanguage()
+    {
+        return $this->pageLanguage;
+    }
+
+    /**
+     * @param array<string> $browserLanguages
+     */
+    public function setBrowserLanguages(array $browserLanguages): static
+    {
+        $this->browserLanguages = $browserLanguages;
+
+        return $this;
+    }
+
+    /**
+     * @return array<string>
+     */
+    public function getBrowserLanguages(): array
+    {
+        return $this->browserLanguages;
+    }
+
+    public function getLead(): ?Lead
+    {
+        return $this->lead;
+    }
+
+    public function setLead(Lead $lead): static
+    {
+        $this->lead = $lead;
+
+        return $this;
+    }
+
+    /**
+     * @return string
+     */
+    public function getSource()
+    {
+        return $this->source;
+    }
+
+    public function setSource(string $source): static
+    {
+        $this->source = $source;
+
+        return $this;
+    }
+
+    /**
+     * @return int
+     */
+    public function getSourceId()
+    {
+        return $this->sourceId;
+    }
+
+    /**
+     * @param int $sourceId
+     */
+    public function setSourceId($sourceId): static
+    {
+        $this->sourceId = (int) $sourceId;
+
+        return $this;
+    }
+
+    public function getRedirect(): ?Redirect
+    {
+        return $this->redirect;
+    }
+
+    public function setRedirect(Redirect $redirect): static
+    {
+        $this->redirect = $redirect;
+
+        return $this;
+    }
+
+    public function getEmail(): ?Email
+    {
+        return $this->email;
+    }
+
+    public function setEmail(?Email $email): void
+    {
+        $this->email = $email;
+    }
+
+    public function getQuery(): array
+    {
+        return $this->query;
+    }
+
+    public function setQuery(array $query): static
+    {
+        $this->query = $query;
+
+        return $this;
+    }
+
+    public function getDeviceStat(): ?LeadDevice
+    {
+        return $this->device;
+    }
+
+    public function setDeviceStat(LeadDevice $device): static
+    {
+        $this->device = $device;
+
+        return $this;
+    }
+}

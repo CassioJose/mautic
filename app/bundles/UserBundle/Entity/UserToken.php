@@ -1,0 +1,129 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\UserBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+
+#[ORM\Entity(repositoryClass: UserTokenRepository::class)]
+#[ORM\Table(name: 'user_tokens')]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+class UserToken
+{
+    /**
+     * @var int
+     */
+    #[ORM\Id]
+    #[ORM\Column(type: 'integer', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    /**
+     * @var User
+     */
+    #[ORM\ManyToOne(targetEntity: User::class)]
+    #[ORM\JoinColumn(name: 'user_id', nullable: false, onDelete: 'CASCADE')]
+    private $user;
+
+    /**
+     * @var string
+     */
+    #[ORM\Column(type: 'string', length: 32)]
+    private $authorizator;
+
+    /**
+     * @var string
+     */
+    #[ORM\Column(type: 'string', length: 120, unique: true)]
+    private $secret;
+
+    #[ORM\Column(type: 'datetime', nullable: true)]
+    private ?\DateTimeInterface $expiration = null;
+
+    /**
+     * @var bool
+     */
+    #[ORM\Column(name: 'one_time_only', type: 'boolean')]
+    private $oneTimeOnly = true;
+
+    /**
+     * @return User|null
+     */
+    public function getUser()
+    {
+        return $this->user;
+    }
+
+    public function setUser(User $user): static
+    {
+        $this->user = $user;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getAuthorizator()
+    {
+        return $this->authorizator;
+    }
+
+    public function setAuthorizator(string $authorizator): static
+    {
+        $this->authorizator = $authorizator;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getSecret()
+    {
+        return $this->secret;
+    }
+
+    /**
+     * Use \Mautic\UserBundle\Entity\UserTokenRepositoryInterface::generateSecret to get valid secret.
+     *
+     * @param string $secret
+     */
+    public function setSecret($secret): static
+    {
+        $this->secret = $secret;
+
+        return $this;
+    }
+
+    public function getExpiration(): ?\DateTimeInterface
+    {
+        return $this->expiration;
+    }
+
+    /**
+     * @param \DateTime|null $expiration
+     */
+    public function setExpiration(?\DateTimeInterface $expiration = null): static
+    {
+        $this->expiration = $expiration;
+
+        return $this;
+    }
+
+    /**
+     * @return bool
+     */
+    public function isOneTimeOnly()
+    {
+        return $this->oneTimeOnly;
+    }
+
+    public function setOneTimeOnly(bool $oneTimeOnly = true): static
+    {
+        $this->oneTimeOnly = $oneTimeOnly;
+
+        return $this;
+    }
+}

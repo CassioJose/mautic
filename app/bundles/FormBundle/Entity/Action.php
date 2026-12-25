@@ -1,0 +1,252 @@
+<?php
+
+namespace Mautic\FormBundle\Entity;
+
+use ApiPlatform\Metadata\ApiResource;
+use ApiPlatform\Metadata\Delete;
+use ApiPlatform\Metadata\Get;
+use ApiPlatform\Metadata\GetCollection;
+use ApiPlatform\Metadata\Patch;
+use ApiPlatform\Metadata\Post;
+use ApiPlatform\Metadata\Put;
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\ApiBundle\Serializer\Driver\ApiMetadataDriver;
+use Mautic\CoreBundle\Entity\Attribute\OwnershipParent;
+use Mautic\CoreBundle\Entity\UuidInterface;
+use Mautic\CoreBundle\Entity\UuidTrait;
+use Symfony\Component\Serializer\Attribute\Groups;
+use Symfony\Component\Validator\Constraints as Assert;
+
+#[ORM\Entity(repositoryClass: ActionRepository::class)]
+#[ORM\Table(name: 'form_actions')]
+#[ORM\Index(name: 'form_action_type_search', columns: ['type'])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+#[ApiResource(
+    operations: [
+        new GetCollection(security: "is_granted('form:forms:viewown')"),
+        new Post(security: "is_granted('form:forms:create')"),
+        new Get(security: "is_granted('form:forms:viewown', object)"),
+        new Put(security: "is_granted('form:forms:editown', object)"),
+        new Patch(security: "is_granted('form:forms:editother', object)"),
+        new Delete(security: "is_granted('form:forms:deleteown', object)"),
+    ],
+    normalizationContext: [
+        'groups'                  => ['action:read'],
+        'swagger_definition_name' => 'Read',
+    ],
+    denormalizationContext: [
+        'groups'                  => ['action:write'],
+        'swagger_definition_name' => 'Write',
+    ]
+)]
+#[OwnershipParent(association: 'form')]
+class Action implements UuidInterface
+{
+    use UuidTrait;
+
+    public const string ENTITY_NAME = 'form_action';
+
+    /**
+     * @var int|null
+     */
+    #[Groups(['action:read', 'form:read'])]
+    #[ORM\Id]
+    #[ORM\Column(type: 'integer', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    /**
+     * @var string
+     */
+    #[Groups(['action:read', 'action:write', 'form:read'])]
+    #[ORM\Column(type: 'string', length: 191)]
+    private $name;
+
+    /**
+     * @var string|null
+     */
+    #[Groups(['action:read', 'action:write', 'form:read'])]
+    #[ORM\Column(type: 'text', nullable: true)]
+    private $description;
+
+    /**
+     * @var string
+     */
+    #[Groups(['action:read', 'action:write', 'form:read'])]
+    #[Assert\NotBlank(message: 'mautic.core.name.required', groups: ['action'])]
+    #[ORM\Column(type: 'string', length: 50)]
+    private $type;
+
+    /**
+     * @var int
+     */
+    #[Groups(['action:read', 'action:write', 'form:read'])]
+    #[ORM\Column(name: 'action_order', type: 'integer')]
+    private $order = 0;
+
+    /**
+     * @var array
+     */
+    #[Groups(['action:read', 'action:write', 'form:read'])]
+    #[ORM\Column(type: 'array')]
+    private $properties = [];
+
+    #[Groups(['action:read', 'action:write', 'form:read'])]
+    #[ORM\ManyToOne(targetEntity: Form::class, inversedBy: 'actions')]
+    #[ORM\JoinColumn(name: 'form_id', nullable: false, onDelete: 'CASCADE')]
+    private ?Form $form = null;
+
+    private ?array $changes = null;
+
+    public function __clone()
+    {
+        $this->id   = null;
+        $this->form = null;
+    }
+
+    /**
+     * Prepares the metadata for API usage.
+     */
+    public static function loadApiMetadata(ApiMetadataDriver $metadata): void
+    {
+        $metadata->setGroupPrefix('form')
+            ->addProperties(
+                [
+                    'id',
+                    'name',
+                    'description',
+                    'type',
+                    'order',
+                    'properties',
+                ]
+            )
+            ->build();
+    }
+
+    private function isChanged(string $prop, mixed $val): void
+    {
+        if ($this->{$prop} != $val) {
+            $this->changes[$prop] = [$this->{$prop}, $val];
+        }
+    }
+
+    public function getChanges(): ?array
+    {
+        return $this->changes;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getId()
+    {
+        return $this->id;
+    }
+
+    /**
+     * @param int $order
+     */
+    public function setOrder($order): static
+    {
+        $this->isChanged('order', $order);
+
+        $this->order = $order;
+
+        return $this;
+    }
+
+    /**
+     * @return int
+     */
+    public function getOrder()
+    {
+        return $this->order;
+    }
+
+    public function setProperties(array $properties): static
+    {
+        $this->isChanged('properties', $properties);
+
+        $this->properties = $properties;
+
+        return $this;
+    }
+
+    public function getProperties(): array
+    {
+        return $this->properties;
+    }
+
+    public function setForm(Form $form): static
+    {
+        $this->form = $form;
+
+        return $this;
+    }
+
+    public function getForm(): ?Form
+    {
+        return $this->form;
+    }
+
+    public function setType(string $type): static
+    {
+        $this->isChanged('type', $type);
+        $this->type = $type;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getType()
+    {
+        return $this->type;
+    }
+
+    public function convertToArray(): array
+    {
+        return get_object_vars($this);
+    }
+
+    /**
+     * @param string $description
+     */
+    public function setDescription($description): static
+    {
+        $this->isChanged('description', $description);
+        $this->description = $description;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getDescription()
+    {
+        return $this->description;
+    }
+
+    public function setName(?string $name): static
+    {
+        $this->isChanged('name', $name);
+        $this->name = $name;
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getName()
+    {
+        return $this->name;
+    }
+
+    public function getPermissionUser(): mixed
+    {
+        return $this->form?->getCreatedBy();
+    }
+}

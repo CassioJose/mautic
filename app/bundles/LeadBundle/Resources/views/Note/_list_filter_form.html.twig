@@ -1,0 +1,26 @@
+<form action="{{ path('mautic_contactnote_index', {'page': page, 'leadId': lead.id, 'tmpl': 'list'}) }}" class="panel" id="note-filters" method="post">
+    <div class="form-control-icon p-16">
+        <input type="text"
+               name="search"
+               value="{{ search|e }}"
+               id="NoteFilter"
+               class="form-control border-0"
+               placeholder="{{ 'mautic.core.search.placeholder'|trans }}"
+               data-toggle="livesearch"
+               data-target="#NoteList"
+               data-action="{{ path('mautic_contactnote_index', {'leadId': lead.id, 'page': 1}) }}">
+        <span class="the-icon ri-search-line text-secondary"></span><!-- must below `form-control` -->
+    </div>
+    <input type="hidden" name="leadId" id="leadId" value="{{ lead.id|e }}" />
+    <div class="panel-footer text-secondary">
+        {% set noteItems = [] %}
+        {% for typeKey, typeName in noteTypes %}
+            {% set noteItems = noteItems|merge([{ name: 'noteTypes[]', value: typeKey, checked: typeKey in noteType, label: typeName }]) %}
+        {% endfor %}
+        {% include '@MauticCore/Components/checkbox.html.twig' with {
+            variant: 'chip',
+            size: 'sm',
+            items: noteItems
+        } only %}
+    </div>
+</form>

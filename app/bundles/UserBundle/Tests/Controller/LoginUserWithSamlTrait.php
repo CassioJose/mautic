@@ -1,0 +1,30 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\UserBundle\Tests\Controller;
+
+use Mautic\UserBundle\Entity\User;
+use Symfony\Bundle\FrameworkBundle\Test\TestBrowserToken;
+use Symfony\Component\BrowserKit\Cookie;
+use Symfony\Component\HttpFoundation\Session\SessionInterface;
+
+trait LoginUserWithSamlTrait
+{
+    private function loginUserWithSaml(User $user): void
+    {
+        $firewallContext = 'mautic';
+        $token           = new TestBrowserToken($user->getRoles(), $user, $firewallContext);
+        $tokenStorage = $this->getService('security.untracked_token_storage');
+        $tokenStorage->setToken($token);
+
+        $sessionFactoryService = $this->getService('session.factory');
+        /** @var SessionInterface $session */
+        $session = $sessionFactoryService->createSession();
+        $session->set('samlsso', true);
+        $session->set('_security_'.$firewallContext, serialize($token));
+        $session->save();
+
+        $this->client->getCookieJar()->set(new Cookie($session->getName(), $session->getId()));
+    }
+}

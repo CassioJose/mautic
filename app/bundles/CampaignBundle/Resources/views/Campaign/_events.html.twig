@@ -1,0 +1,52 @@
+{#
+  Variables
+    - events
+#}
+{% if events is not empty and events is iterable %}
+<!-- start: trigger type event -->
+<ul class="campaign-event-list">
+    {% for event in events %}
+        {% set typeClass    = ('action' == event.eventType and 'no' == event.decisionPath) ? 'danger' : 'success' %}
+        {% set percentLabel = ('danger' == typeClass) ? 'mautic.report.campaign.no.percent' : 'mautic.report.campaign.yes.percent' %}
+        {% set percentProp  = ('danger' == typeClass) ? 'noPercent' : 'yesPercent' %}
+        <li class="list-group-item">
+            <div class="progress-bar position-absolute top-0 progress-bar-{{ typeClass|e('html_attr') }}" style="width:{{ event.yesPercent|e('html_attr') }}%; left: 0;"></div>
+            <div class="progress-bar position-absolute top-0 progress-bar-danger" style="width:{{ event['noPercent']|e('html_attr') }}%; left: {{ event['yesPercent']|e('html_attr') }}%"></div>
+            <div class="box-layout">
+                <div class="visible-sm visible-md visible-lg col-stats">
+                    <span class="mt-5 label label-{{ typeClass }}" data-bs-toggle="tooltip" title="{{ percentLabel|trans }}">
+                      {{ event[percentProp] }}%
+                    </span>
+                    {% if event.eventType is defined and 'action' != event.eventType %}
+                        <span class="label label-danger" data-bs-toggle="tooltip" title="{{ 'mautic.report.campaign.no.percent'|trans }}">
+                          {{ event.noPercent }}%
+                        </span>
+                    {% endif %}
+                <span class="mt-5 label label-warning" data-bs-toggle="tooltip" title="{{ 'mautic.report.campaign.completed.actions'|trans }}">
+                    {{ event.logCountProcessed }}
+                </span>
+                <span size="sm" class="mt-5 label label-gray"  data-bs-toggle="tooltip" title="{{ 'mautic.report.campaign.pending.actions'|trans }}">
+                    {{ event.logCountForPending }}
+                </span>
+                </div>
+                    <div class="col-md-5 align-middle">
+                    <h5 class="fw-semibold text-interactive mb-5">
+                        {{ event.name }}
+                        {% if event.eventType is defined and 'action' != event.eventType %}
+                          <small class="text-secondary">{{ event.percent }}%</small>
+                        {% endif %}
+                        {% if event.deleted is defined and event.deleted is not empty %}
+                        <span class="label label-danger">{{ 'mautic.campaign.deleted'|trans }}</span>
+                        {% endif %}
+                    </h5>
+                    <h6 class="text-secondary">{{ event.description }}</h6>
+                </div>
+                <div class="col-md-3 align-middle text-end">
+                    <em class="text-secondary">{{ ('mautic.campaign.'~event.type)|trans }}</em>
+                </div>
+            </div>
+        </li>
+    {% endfor %}
+</ul>
+<!--/ end: trigger type event -->
+{% endif %}

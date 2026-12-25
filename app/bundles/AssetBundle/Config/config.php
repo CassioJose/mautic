@@ -1,0 +1,45 @@
+<?php
+
+declare(strict_types=1);
+
+use Mautic\AssetBundle\Controller\Api\AssetApiController;
+use Mautic\AssetBundle\Entity\Asset;
+
+return [
+    'routes' => [
+        'api' => [
+            'mautic_api_assetsstandard' => [
+                'standard_entity' => true,
+                'name'            => 'assets',
+                'path'            => '/assets',
+                'controller'      => AssetApiController::class,
+            ],
+        ],
+    ],
+
+    'menu' => [
+        'main' => [
+            'items' => [
+                'mautic.asset.assets' => [
+                    'route'    => 'mautic_asset_index',
+                    'access'   => ['asset:assets:viewown', 'asset:assets:viewother'],
+                    'parent'   => 'mautic.core.components',
+                    'priority' => 300,
+                ],
+            ],
+        ],
+    ],
+
+    'categories' => [
+        'asset' => [
+            'class' => Asset::class,
+        ],
+    ],
+
+    'parameters' => [
+        'upload_dir'          => '%mautic.application_dir%/media/files',
+        'max_size'            => '6',
+        'allowed_extensions'  => ['csv', 'doc', 'docx', 'epub', 'gif', 'jpg', 'jpeg', 'mpg', 'mpeg', 'mp3', 'odt', 'odp', 'ods', 'pdf', 'png', 'ppt', 'pptx', 'tif', 'tiff', 'txt', 'xls', 'xlsx', 'wav'],
+        'streamed_extensions' => ['gif', 'jpg', 'jpeg', 'mpg', 'mpeg', 'mp3', 'pdf', 'png', 'wav'],
+    ],
+];

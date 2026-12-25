@@ -1,0 +1,385 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\LeadBundle\Tests\Model;
+
+use Doctrine\ORM\EntityManagerInterface;
+use Mautic\CoreBundle\Doctrine\Helper\ColumnSchemaHelper;
+use Mautic\CoreBundle\Helper\CoreParametersHelper;
+use Mautic\CoreBundle\Helper\UserHelper;
+use Mautic\CoreBundle\Security\Permissions\CorePermissions;
+use Mautic\CoreBundle\Test\Attribute\ResetDatabase;
+use Mautic\CoreBundle\Test\MauticMysqlTestCase;
+use Mautic\CoreBundle\Translation\Translator;
+use Mautic\LeadBundle\Entity\LeadField;
+use Mautic\LeadBundle\Entity\LeadFieldRepository;
+use Mautic\LeadBundle\Entity\LeadRepository;
+use Mautic\LeadBundle\Field\CustomFieldColumn;
+use Mautic\LeadBundle\Field\LeadFieldDeleter;
+use Mautic\LeadBundle\Field\LeadFieldSaver;
+use Mautic\LeadBundle\Model\FieldModel;
+use Mautic\LeadBundle\Model\ListModel;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Log\LoggerInterface;
+use Symfony\Bridge\Doctrine\Middleware\Debug\DebugDataHolder;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+
+final class FieldModelTest extends MauticMysqlTestCase
+{
+    protected function setUp(): void
+    {
+        // Debug wires up DBAL's query logging, which the index assertions read.
+        if ('testUniqueIdentifierIndexToggleForContacts' === $this->name()) {
+            $this->clientOptions = ['debug' => true];
+        }
+
+        parent::setUp();
+    }
+
+    /**
+     * @param array<string, mixed[]> $filters
+     */
+    #[DataProvider('dataForGetFieldsProperties')]
+    #[ResetDatabase]
+    public function testGetFieldsProperties(array $filters, int $expectedCount): void
+    {
+        $fieldModel = $this->getService(FieldModel::class);
+
+        // Create an unpublished lead field.
+        $field = new LeadField();
+        $field->setName('Test Unpublished Field')
+            ->setAlias('test_unpublished_field')
+            ->setType('string')
+            ->setObject('lead')
+            ->setIsPublished(false);
+
+        $fieldModel->saveEntity($field);
+
+        $fields = $fieldModel->getFieldsProperties($filters);
+
+        $this->assertCount($expectedCount, $fields);
+    }
+
+    /**
+     * @return iterable<string, mixed[]>
+     */
+    public static function dataForGetFieldsProperties(): iterable
+    {
+        // When mautic is installed the total number of fields are 42.
+        yield 'All fields' => [
+            // Filters
+            [],
+            // Expected count
+            44,
+        ];
+
+        yield 'Contact fields' => [
+            // Filters
+            ['object' => 'lead'],
+            // Expected count
+            29,
+        ];
+
+        yield 'Company fields' => [
+            // Filters
+            ['object' => 'company'],
+            // Expected count
+            15,
+        ];
+
+        yield 'Text fields' => [
+            // Filters
+            ['type' => 'text'],
+            // Expected count
+            20,
+        ];
+
+        yield 'Unpublished fields' => [
+            // Filters
+            ['isPublished' => false],
+            // Expected count
+            1,
+        ];
+    }
+
+    #[ResetDatabase]
+    public function testSingleContactFieldIsCreatedAndDeleted(): void
+    {
+        $fieldModel = $this->getService(FieldModel::class);
+
+        $field = new LeadField();
+        $field->setName('Test Field')
+            ->setAlias('test_field')
+            ->setType('string')
+            ->setObject('lead');
+
+        $fieldModel->saveEntity($field);
+        $fieldModel->deleteEntity($field);
+
+        $this->assertCount(0, $this->getColumns('leads', $field->getAlias()));
+    }
+
+    #[ResetDatabase]
+    public function testSingleCompanyFieldIsCreatedAndDeleted(): void
+    {
+        $fieldModel = $this->getService(FieldModel::class);
+
+        $field = new LeadField();
+        $field->setName('Test Field')
+            ->setAlias('test_field')
+            ->setType('string')
+            ->setObject('company');
+
+        $fieldModel->saveEntity($field);
+        $fieldModel->deleteEntity($field);
+
+        $this->assertCount(0, $this->getColumns('companies', $field->getAlias()));
+    }
+
+    #[ResetDatabase]
+    public function testMultipleFieldsAreCreatedAndDeleted(): void
+    {
+        $fieldModel = $this->getService(FieldModel::class);
+
+        $leadField = new LeadField();
+        $leadField->setName('Test Field')
+            ->setAlias('test_field')
+            ->setType('string')
+            ->setObject('lead');
+
+        $leadField2 = new LeadField();
+        $leadField2->setName('Test Field')
+            ->setAlias('test_field2')
+            ->setType('string')
+            ->setObject('lead');
+
+        $companyField = new LeadField();
+        $companyField->setName('Test Field')
+            ->setAlias('test_field')
+            ->setType('string')
+            ->setObject('company');
+
+        $companyField2 = new LeadField();
+        $companyField2->setName('Test Field')
+            ->setAlias('test_field2')
+            ->setType('string')
+            ->setObject('company');
+
+        $fieldModel->saveEntities([$leadField, $leadField2, $companyField, $companyField2]);
+
+        $this->assertCount(1, $this->getColumns('leads', $leadField->getAlias()));
+        $this->assertCount(1, $this->getColumns('leads', $leadField2->getAlias()));
+        $this->assertCount(1, $this->getColumns('companies', $companyField->getAlias()));
+        $this->assertCount(1, $this->getColumns('companies', $companyField2->getAlias()));
+
+        $fieldModel->deleteEntities([$leadField->getId(), $leadField2->getId(), $companyField->getId(), $companyField2->getId()]);
+
+        $this->assertCount(0, $this->getColumns('leads', $leadField->getAlias()));
+        $this->assertCount(0, $this->getColumns('leads', $leadField2->getAlias()));
+        $this->assertCount(0, $this->getColumns('companies', $companyField->getAlias()));
+        $this->assertCount(0, $this->getColumns('companies', $companyField2->getAlias()));
+    }
+
+    public function testGenerateUniqueFieldAlias(): void
+    {
+        $repoMock = $this->getMockBuilder(LeadFieldRepository::class)
+        ->disableOriginalConstructor()
+        ->onlyMethods(['__call']) // only __call can intercept dynamic methods
+        ->getMock();
+
+        $repoMock->expects($this->exactly(3))->method('__call')
+            ->with('findOneByAlias', $this->anything())
+            ->willReturnCallback(function ($method, $args): ?LeadField {
+                $alias = $args[0];
+
+                // Simulate alias and alias_1 are taken, alias_2 is available
+                if (in_array($alias, ['alias', 'alias_1'], true)) {
+                    return new LeadField();
+                }
+
+                return null;
+            });
+
+        // Anonymous subclass that overrides getRepository
+        $fieldModel = new FieldModel(
+            $this->createStub(ColumnSchemaHelper::class),
+            $this->createStub(ListModel::class),
+            $this->createStub(CustomFieldColumn::class),
+            $repoMock,
+            $this->createStub(LeadFieldSaver::class),
+            $this->createStub(LeadFieldDeleter::class),
+            $this->createStub(EntityManagerInterface::class),
+            $this->createStub(CorePermissions::class),
+            $this->createStub(EventDispatcherInterface::class),
+            $this->createStub(UrlGeneratorInterface::class),
+            $this->createStub(Translator::class),
+            $this->createStub(UserHelper::class),
+            $this->createStub(LoggerInterface::class),
+            $this->createStub(CoreParametersHelper::class),
+            $this->createStub(LeadRepository::class), // $leadRepository
+        );
+
+        $result = $fieldModel->generateUniqueFieldAlias('alias');
+        $this->assertSame('alias_2', $result);
+    }
+
+    public function testIsUsedField(): void
+    {
+        $leadField = new LeadField();
+
+        $columnSchemaHelper         = $this->createStub(ColumnSchemaHelper::class);
+        $leadListModel              = $this->createMock(ListModel::class);
+        $customFieldColumn          = $this->createStub(CustomFieldColumn::class);
+        $leadFieldRepository        = $this->createStub(LeadFieldRepository::class);
+        $leadFieldSaver             = $this->createStub(LeadFieldSaver::class);
+        $leadFieldDeleter           = $this->createStub(LeadFieldDeleter::class);
+        $leadListModel->expects($this->once())
+            ->method('isFieldUsed')
+            ->with($leadField)
+            ->willReturn(true);
+
+        $model = new FieldModel(
+            $columnSchemaHelper,
+            $leadListModel,
+            $customFieldColumn,
+            $leadFieldRepository,
+            $leadFieldSaver,
+            $leadFieldDeleter,
+            $this->createStub(EntityManagerInterface::class),
+            $this->createStub(CorePermissions::class),
+            $this->createStub(EventDispatcherInterface::class),
+            $this->createStub(UrlGeneratorInterface::class),
+            $this->createStub(Translator::class),
+            $this->createStub(UserHelper::class),
+            $this->createStub(LoggerInterface::class),
+            $this->createStub(CoreParametersHelper::class),
+            $this->createStub(LeadRepository::class), // $leadRepository
+        );
+        $this->assertTrue($model->isUsedField($leadField));
+    }
+
+    #[ResetDatabase]
+    public function testUniqueIdentifierIndexToggleForContacts(): void
+    {
+        // DBAL 4 dropped the SQL logger, so the queries are read off doctrine-bundle's
+        // debug middleware instead
+        $debugDataHolder = $this->getService('doctrine.debug_data_holder');
+
+        $fieldModel = $this->getService(FieldModel::class);
+
+        // Ensure the index exists
+        $emailField = $fieldModel->getEntityByAlias('email');
+        $fieldModel->saveEntity($emailField);
+        $columns = $this->getUniqueIdentifierIndexColumns('leads');
+        $this->assertCount(1, $columns);
+        $this->assertEquals('email', $columns[0]['COLUMN_NAME']);
+        $debugDataHolder->reset();
+
+        // Test updating the index
+        $ui1Field = new LeadField();
+        $ui1Field->setName('UI1')
+            ->setAlias('ui1')
+            ->setType('string')
+            ->setObject('lead')
+            ->setIsUniqueIdentifier(true);
+        $fieldModel->saveEntity($ui1Field);
+        $columns = $this->getUniqueIdentifierIndexColumns('leads');
+        $this->assertCount(2, $columns);
+        $this->assertEquals('email', $columns[0]['COLUMN_NAME']);
+        $this->assertEquals('ui1', $columns[1]['COLUMN_NAME']);
+        $alteredIndexes = $this->getIndexQueries($debugDataHolder);
+        $this->assertCount(3, $alteredIndexes);
+        $this->assertEquals(sprintf('DROP INDEX %1$sunique_identifier_search ON %1$sleads', MAUTIC_TABLE_PREFIX), $alteredIndexes[0]);
+        $this->assertEquals(sprintf('CREATE INDEX %1$sunique_identifier_search ON %1$sleads (email, ui1)', MAUTIC_TABLE_PREFIX), $alteredIndexes[1]);
+        $this->assertEquals(sprintf('CREATE INDEX %1$sui1_search ON %1$sleads (ui1)', MAUTIC_TABLE_PREFIX), $alteredIndexes[2]);
+        $debugDataHolder->reset();
+
+        // Test only the first 3 columns are used for the index
+        $ui2Field = new LeadField();
+        $ui2Field->setName('UI2')
+            ->setAlias('ui2')
+            ->setType('string')
+            ->setObject('lead')
+            ->setIsUniqueIdentifier(true);
+        $ui3Field = new LeadField();
+        $ui3Field->setName('UI3')
+            ->setAlias('ui3')
+            ->setType('string')
+            ->setObject('lead')
+            ->setIsUniqueIdentifier(true);
+        $fieldModel->saveEntities([$ui2Field, $ui3Field]);
+        $columns = $this->getUniqueIdentifierIndexColumns('leads');
+        $this->assertCount(3, $columns);
+        $this->assertEquals('email', $columns[0]['COLUMN_NAME']);
+        $this->assertEquals('ui1', $columns[1]['COLUMN_NAME']);
+        $this->assertEquals('ui2', $columns[2]['COLUMN_NAME']);
+        $alteredIndexes = $this->getIndexQueries($debugDataHolder);
+        $this->assertCount(4, $alteredIndexes);
+        $this->assertEquals(sprintf('DROP INDEX %1$sunique_identifier_search ON %1$sleads', MAUTIC_TABLE_PREFIX), $alteredIndexes[0]);
+        $this->assertEquals(sprintf('CREATE INDEX %1$sunique_identifier_search ON %1$sleads (email, ui1, ui2)', MAUTIC_TABLE_PREFIX), $alteredIndexes[1]);
+        $this->assertEquals(sprintf('CREATE INDEX %1$sui2_search ON %1$sleads (ui2)', MAUTIC_TABLE_PREFIX), $alteredIndexes[2]);
+        $this->assertEquals(sprintf('CREATE INDEX %1$sui3_search ON %1$sleads (ui3)', MAUTIC_TABLE_PREFIX), $alteredIndexes[3]);
+        $debugDataHolder->reset();
+
+        // Test that the index was not touched if only the label was updated
+        $ui1Field->setLabel('UI1 Patched Again');
+        $fieldModel->saveEntity($ui1Field);
+        $columns = $this->getUniqueIdentifierIndexColumns('leads');
+        $this->assertCount(3, $columns);
+        $this->assertCount(0, $this->getIndexQueries($debugDataHolder));
+
+        // Cleanup
+        $fieldModel->deleteEntities([$ui1Field->getId(), $ui2Field->getId(), $ui3Field->getId()]);
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    private function getColumns(string $table, string $column): array
+    {
+        $stmt = $this->connection->executeQuery(
+            "SELECT * FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '{$this->connection->getDatabase()}' AND TABLE_NAME = '"
+            .MAUTIC_TABLE_PREFIX
+            ."{$table}' AND COLUMN_NAME = '{$column}'"
+        );
+
+        return $stmt->fetchAllAssociative();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getIndexQueries(DebugDataHolder $debugDataHolder): array
+    {
+        $indexQueries = [];
+
+        foreach ($debugDataHolder->getData() as $queries) {
+            foreach ($queries as $query) {
+                if (false !== stripos($query['sql'], 'create index') || false !== stripos($query['sql'], 'drop index')) {
+                    $indexQueries[] = $query['sql'];
+                }
+            }
+        }
+
+        return $indexQueries;
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    private function getUniqueIdentifierIndexColumns(string $table): array
+    {
+        $stmt       = $this->connection->executeQuery(
+            sprintf(
+                "SELECT * FROM information_schema.statistics where table_schema = '%s' and table_name = '%s' and index_name = '%sunique_identifier_search'",
+                $this->connection->getDatabase(),
+                MAUTIC_TABLE_PREFIX.$table,
+                MAUTIC_TABLE_PREFIX
+            )
+        );
+
+        return $stmt->fetchAllAssociative();
+    }
+}

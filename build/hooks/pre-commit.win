@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+
+ROOT=$(git rev-parse --show-toplevel)
+
+echo "ecs pre commit hook start"
+
+ECS="vendor/bin/ecs.bat"
+
+if [ -f "$ROOT/$ECS" ]; then
+    git diff --cached --name-only --diff-filter=ACMR | grep '\.php$' | while read -r line; do
+        "$ROOT/$ECS" check "$line" --fix --no-progress-bar;
+        git add "$line";
+    done
+else
+    echo ""
+    echo "Please install the dev dependencies, e.g.:"
+    echo ""
+    echo "  composer install"
+    echo ""
+fi
+
+echo "ecs pre commit hook finish"

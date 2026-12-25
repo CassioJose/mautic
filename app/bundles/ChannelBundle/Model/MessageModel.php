@@ -1,0 +1,210 @@
+<?php
+
+namespace Mautic\ChannelBundle\Model;
+
+use Mautic\CampaignBundle\Entity\LeadEventLogRepository;
+use Mautic\ChannelBundle\Entity\Message;
+use Mautic\ChannelBundle\Entity\MessageRepository;
+use Mautic\ChannelBundle\Form\Type\MessageType;
+use Mautic\ChannelBundle\Helper\ChannelListHelper;
+use Mautic\CoreBundle\Model\AjaxLookupModelInterface;
+use Mautic\CoreBundle\Model\FormModel;
+use Mautic\CoreBundle\Model\GlobalSearchInterface;
+use Symfony\Component\Form\FormInterface;
+use Symfony\Contracts\Service\Attribute\Required;
+
+/**
+ * @extends FormModel<Message>
+ *
+ * @implements AjaxLookupModelInterface<Message>
+ */
+final class MessageModel extends FormModel implements AjaxLookupModelInterface, GlobalSearchInterface
+{
+    public static function getName(): string
+    {
+        return 'channel.message';
+    }
+
+    public const string CHANNEL_FEATURE = 'marketing_messages';
+
+    private static ?array $channels = null;
+
+    private ChannelListHelper $channelListHelper;
+
+    private LeadEventLogRepository $leadEventLogRepository;
+
+    private MessageRepository $messageRepository;
+
+    #[Required]
+    public function autowireMessageModel(
+        ChannelListHelper $channelListHelper,
+        LeadEventLogRepository $leadEventLogRepository,
+        MessageRepository $messageRepository,
+    ): void {
+        $this->channelListHelper      = $channelListHelper;
+        $this->leadEventLogRepository = $leadEventLogRepository;
+        $this->messageRepository      = $messageRepository;
+    }
+
+    /**
+     * @param Message $entity
+     */
+    public function saveEntity(object $entity, bool $unlock = true): void
+    {
+        $isNew = $entity->isNew();
+
+        parent::saveEntity($entity, $unlock);
+
+        if (!$isNew) {
+            // Update the channels
+            $channels = $entity->getChannels();
+            foreach ($channels as $channel) {
+                $channel->setMessage($entity);
+            }
+            $this->messageRepository->saveEntities($channels);
+        }
+    }
+
+    public function getPermissionBase(): string
+    {
+        return 'channel:messages';
+    }
+
+    public function getRepository(): MessageRepository
+    {
+        return $this->messageRepository;
+    }
+
+    public function getEntity($id = null): ?Message
+    {
+        if (null === $id) {
+            return new Message();
+        }
+
+        return parent::getEntity($id);
+    }
+
+    /**
+     * @param Message|array<string, mixed> $entity
+     * @param mixed[] $options
+     *
+     * @return FormInterface<mixed>
+     */
+    public function createForm(object|array $entity, $action = null, array $options = []): FormInterface
+    {
+        if (!empty($action)) {
+            $options['action'] = $action;
+        }
+
+        return $this->formFactory->create(MessageType::class, $entity, $options);
+    }
+
+    public function getChannels(): array
+    {
+        if (!self::$channels) {
+            $channels = $this->channelListHelper->getFeatureChannels(self::CHANNEL_FEATURE);
+
+            // Validate channel configs
+            foreach ($channels as $channel => $config) {
+                if (!isset($config['lookupFormType']) && !isset($config['propertiesFormType'])) {
+                    throw new \InvalidArgumentException('lookupFormType and/or propertiesFormType are required for channel '.$channel);
+                }
+
+                $labelKeys = [
+                    'mautic.channel.'.$channel,
+                    'mautic.'.$channel,
+                    'mautic.'.$channel.'.'.$channel,
+                ];
+
+                $label = ucfirst($channel);
+                foreach ($labelKeys as $labelKey) {
+                    $translation = $this->translator->trans($labelKey);
+                    if ($translation !== $labelKey) {
+                        $label = $translation;
+                        break;
+                    }
+                }
+
+                $config['label'] = $label;
+
+                $channels[$channel] = $config;
+            }
+
+            self::$channels = $channels;
+        }
+
+        return self::$channels;
+    }
+
+    public function getLookupResults(string $type, string|array $filter = '', int $limit = 10, int $start = 0, array $options = []): array
+    {
+        $results = [];
+        if ('channel.message' === $type) {
+            $entities = $this->messageRepository->getMessageList(
+                $filter,
+                $limit,
+                $start
+            );
+            foreach ($entities as $entity) {
+                $results[] = [
+                    'label' => $entity['name'],
+                    'value' => $entity['id'],
+                ];
+            }
+        }
+
+        return $results;
+    }
+
+    public function getMessageChannels(int $messageId): array
+    {
+        return $this->messageRepository->getMessageChannels($messageId);
+    }
+
+    /**
+     * @return array<string, int|string|null>|false
+     */
+    public function getChannelMessageByChannelId(int $channelId): array|false
+    {
+        return $this->messageRepository->getChannelMessageByChannelId($channelId);
+    }
+
+    public function getLeadStatsPost(?int $messageId, ?\DateTime $dateFrom = null, ?\DateTime $dateTo = null, ?string $channel = null): array
+    {
+        return $this->leadEventLogRepository->getChartQuery(
+            [
+                'type'       => 'message.send',
+                'dateFrom'   => $dateFrom,
+                'dateTo'     => $dateTo,
+                'channel'    => 'channel.message',
+                'channelId'  => $messageId,
+                'logChannel' => $channel,
+            ]
+        );
+    }
+
+    /**
+     * Get the channel name from the database.
+     *
+     * @template T of object
+     *
+     * @param int             $id
+     * @param class-string<T> $entityName
+     * @return string|null
+     */
+    public function getChannelName($id, $entityName, string $nameColumn = 'name')
+    {
+        if (!$id || !$entityName || !$nameColumn) {
+            return null;
+        }
+
+        $repo = $this->em->getRepository($entityName);
+        $qb   = $repo->createQueryBuilder('e')
+            ->select('e.'.$nameColumn)
+            ->where('e.id = :id')
+            ->setParameter('id', (int) $id);
+        $result = $qb->getQuery()->getOneOrNullResult();
+
+        return $result[$nameColumn] ?? null;
+    }
+}

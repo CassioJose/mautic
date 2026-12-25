@@ -1,0 +1,361 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\ChannelBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\CampaignBundle\Entity\Event;
+use Mautic\LeadBundle\Entity\Lead;
+
+#[ORM\Entity(repositoryClass: MessageQueueRepository::class)]
+#[ORM\Table(name: 'message_queue')]
+#[ORM\Index(name: 'message_status_search', columns: ['status'])]
+#[ORM\Index(name: 'message_date_sent', columns: ['date_sent'])]
+#[ORM\Index(name: 'message_scheduled_date', columns: ['scheduled_date'])]
+#[ORM\Index(name: 'message_priority', columns: ['priority'])]
+#[ORM\Index(name: 'message_success', columns: ['success'])]
+#[ORM\Index(name: 'message_channel_search', columns: ['channel', 'channel_id'])]
+#[ORM\Index(name: 'message_queue_date_published', columns: ['date_published'])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+class MessageQueue
+{
+    public const string STATUS_RESCHEDULED = 'rescheduled';
+
+    public const string STATUS_PENDING     = 'pending';
+
+    public const string STATUS_SENT        = 'sent';
+
+    public const string STATUS_CANCELLED   = 'cancelled';
+
+    public const int PRIORITY_NORMAL = 2;
+
+    public const int PRIORITY_HIGH   = 1;
+
+    /**
+     * @var int|string
+     */
+    #[ORM\Id]
+    #[ORM\Column(type: 'bigint', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    /**
+     * @var string
+     */
+    #[ORM\Column(type: 'string', length: 191)]
+    private $channel;
+
+    #[ORM\Column(name: 'channel_id', type: 'integer')]
+    private ?int $channelId = null;
+
+    #[ORM\ManyToOne(targetEntity: Event::class)]
+    #[ORM\JoinColumn(name: 'event_id', onDelete: 'CASCADE')]
+    private ?Event $event = null;
+
+    /**
+     * @var Lead
+     */
+    #[ORM\ManyToOne(targetEntity: Lead::class)]
+    #[ORM\JoinColumn(name: 'lead_id', nullable: false, onDelete: 'CASCADE')]
+    private $lead;
+
+    /**
+     * @var int
+     */
+    #[ORM\Column(type: 'smallint')]
+    private $priority = 2;
+
+    /**
+     * @var int
+     */
+    #[ORM\Column(name: 'max_attempts', type: 'smallint')]
+    private $maxAttempts = 3;
+
+    /**
+     * @var int
+     */
+    #[ORM\Column(type: 'smallint')]
+    private $attempts = 0;
+
+    /**
+     * @var bool
+     */
+    #[ORM\Column(type: 'boolean')]
+    private $success = false;
+
+    /**
+     * @var string
+     */
+    #[ORM\Column(type: 'string', length: 191)]
+    private $status = self::STATUS_PENDING;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_published', type: 'datetime', nullable: true)]
+    private $datePublished;
+
+    #[ORM\Column(name: 'scheduled_date', type: 'datetime', nullable: true)]
+    private ?\DateTimeInterface $scheduledDate = null;
+
+    #[ORM\Column(name: 'last_attempt', type: 'datetime', nullable: true)]
+    private ?\DateTimeInterface $lastAttempt = null;
+
+    #[ORM\Column(name: 'date_sent', type: 'datetime', nullable: true)]
+    private ?\DateTimeInterface $dateSent = null;
+
+    /**
+     * @var mixed[][]
+     */
+    #[ORM\Column(type: 'array', nullable: true)]
+    private array $options = [];
+
+    /**
+     * Used by listeners to note if the message had been processed in bulk.
+     */
+    private bool $processed = false;
+
+    /**
+     * Used by listeners to tell the event dispatcher the message needs to be retried in 15 minutes.
+     */
+    private bool $failed = false;
+
+    private bool $metadataUpdated = false;
+
+    public function getId(): int
+    {
+        return (int) $this->id;
+    }
+
+    /**
+     * @return int
+     */
+    public function getAttempts()
+    {
+        return $this->attempts;
+    }
+
+    public function setAttempts(int $attempts): void
+    {
+        $this->attempts = $attempts;
+    }
+
+    /**
+     * @return mixed[][]
+     */
+    public function getOptions(): array
+    {
+        return $this->options;
+    }
+
+    public function setOptions(array $options): void
+    {
+        $this->options[] = $options;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getChannel()
+    {
+        return $this->channel;
+    }
+
+    public function setChannel(string $channel): void
+    {
+        $this->channel = $channel;
+    }
+
+    public function getChannelId(): ?int
+    {
+        return $this->channelId;
+    }
+
+    public function setChannelId(?int $channelId): static
+    {
+        $this->channelId = $channelId;
+
+        return $this;
+    }
+
+    public function getEvent(): ?Event
+    {
+        return $this->event;
+    }
+
+    public function setEvent(Event $event): static
+    {
+        $this->event = $event;
+
+        return $this;
+    }
+
+    /**
+     * @return \DateTimeInterface|null
+     */
+    public function getDatePublished()
+    {
+        return $this->datePublished;
+    }
+
+    /**
+     * @param \DateTime $datePublished
+     */
+    public function setDatePublished($datePublished): void
+    {
+        $this->datePublished = $datePublished;
+    }
+
+    public function getDateSent(): ?\DateTimeInterface
+    {
+        return $this->dateSent;
+    }
+
+    /**
+     * @param \DateTime $dateSent
+     */
+    public function setDateSent(?\DateTimeInterface $dateSent): void
+    {
+        $this->dateSent = $dateSent;
+    }
+
+    public function getLastAttempt(): ?\DateTimeInterface
+    {
+        return $this->lastAttempt;
+    }
+
+    /**
+     * @param \DateTime $lastAttempt
+     */
+    public function setLastAttempt(?\DateTimeInterface $lastAttempt): void
+    {
+        $this->lastAttempt = $lastAttempt;
+    }
+
+    /**
+     * @return Lead|null
+     */
+    public function getLead()
+    {
+        return $this->lead;
+    }
+
+    public function setLead(Lead $lead): void
+    {
+        $this->lead = $lead;
+    }
+
+    /**
+     * @return int
+     */
+    public function getMaxAttempts()
+    {
+        return $this->maxAttempts;
+    }
+
+    public function setMaxAttempts(int $maxAttempts): void
+    {
+        $this->maxAttempts = $maxAttempts;
+    }
+
+    /**
+     * @return int
+     */
+    public function getPriority()
+    {
+        return $this->priority;
+    }
+
+    public function setPriority(int $priority): void
+    {
+        $this->priority = $priority;
+    }
+
+    public function getScheduledDate(): ?\DateTimeInterface
+    {
+        return $this->scheduledDate;
+    }
+
+    public function setScheduledDate(?\DateTimeInterface $scheduledDate): void
+    {
+        $this->scheduledDate = $scheduledDate;
+    }
+
+    /**
+     * @return string
+     */
+    public function getStatus()
+    {
+        return $this->status;
+    }
+
+    public function setStatus(string $status): void
+    {
+        $this->status = $status;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getSuccess()
+    {
+        return $this->success;
+    }
+
+    /**
+     * @return bool
+     */
+    public function isSuccess()
+    {
+        return $this->success;
+    }
+
+    public function setSuccess(bool $success = true): void
+    {
+        $this->success = $success;
+    }
+
+    public function isFailed(): bool
+    {
+        return $this->failed;
+    }
+
+    public function setFailed(bool $failed = true): static
+    {
+        $this->failed = $failed;
+
+        return $this;
+    }
+
+    public function isProcessed(): bool
+    {
+        return $this->processed;
+    }
+
+    public function setProcessed(bool $processed = true): static
+    {
+        $this->processed = $processed;
+
+        return $this;
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    public function getMetadata(): array
+    {
+        return $this->options['metadata'] ?? [];
+    }
+
+    public function setMetadata(array $metadata = []): void
+    {
+        $this->metadataUpdated     = true;
+        $this->options['metadata'] = $metadata;
+    }
+
+    public function wasMetadataUpdated(): bool
+    {
+        return $this->metadataUpdated;
+    }
+}

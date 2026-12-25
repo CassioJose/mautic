@@ -1,0 +1,36 @@
+<?php
+
+declare(strict_types=1);
+
+use Mautic\CoreBundle\DependencyInjection\MauticCoreExtension;
+use MauticPlugin\GrapesJsBuilderBundle\Helper\FileManager;
+use MauticPlugin\GrapesJsBuilderBundle\Integration\Config;
+use MauticPlugin\GrapesJsBuilderBundle\Integration\GrapesJsBuilderIntegration;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+
+return function (ContainerConfigurator $configurator): void {
+    $services = $configurator->services()
+        ->defaults()
+        ->autowire()
+        ->autoconfigure()
+        ->public();
+
+    $excludes = [
+        'node_modules',
+        'vendor',
+    ];
+
+    $services->load('MauticPlugin\\GrapesJsBuilderBundle\\', '../')
+        ->exclude('../{'.implode(',', array_merge(MauticCoreExtension::DEFAULT_EXCLUDES, $excludes)).'}');
+
+    $services->load('MauticPlugin\\GrapesJsBuilderBundle\\Entity\\', '../Entity/*Repository.php');
+    $services->set('grapesjsbuilder.config', Config::class);
+    $services->alias(Config::class, 'grapesjsbuilder.config');
+    $services->set('grapesjsbuilder.helper.filemanager', FileManager::class);
+    $services->alias(FileManager::class, 'grapesjsbuilder.helper.filemanager');
+
+    // Basic definitions with name, display name and icon
+    $services->alias('mautic.integration.grapesjsbuilder', GrapesJsBuilderIntegration::class);
+    // Provides the form types to use for the configuration UI
+    // Tells Mautic what themes it should support when enabled
+};

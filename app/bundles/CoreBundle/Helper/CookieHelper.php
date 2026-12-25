@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\CoreBundle\Helper;
+
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Component\HttpFoundation\Cookie;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpKernel\Event\ResponseEvent;
+use Symfony\Component\HttpKernel\KernelEvents;
+
+final class CookieHelper
+{
+    private ?Request $request = null;
+
+    /**
+     * @var array<string, Cookie>
+     */
+    private array $cookies = [];
+
+    public function __construct(
+        private readonly ?string $path,
+        private readonly ?string $domain,
+        private readonly bool $secure,
+        private readonly bool $httponly,
+        private readonly RequestStack $requestStack,
+    ) {
+    }
+
+    public function getCookie(string $key, mixed $default = null): mixed
+    {
+        if (!$this->getRequest() instanceof Request) {
+            return $default;
+        }
+
+        return $this->getRequest()->cookies->get($key, $default);
+    }
+
+    /**
+     * @param int|string|float|bool|object|null $value
+     */
+    public function setCookie(string $name, $value, ?int $expire = 1800, ?string $path = null, ?string $domain = null, ?bool $secure = null, ?bool $httponly = null, ?string $sameSite = Cookie::SAMESITE_LAX): void
+    {
+        if (null !== $value) {
+            $value = (string) $value;
+        }
+
+        $cookie = Cookie::create(
+            $name,
+            $value,
+            null !== $expire ? time() + $expire : 0,
+            $path ?? $this->path,
+            $domain ?? $this->domain,
+            $secure ?? $this->secure,
+            $httponly ?? $this->httponly,
+            false,
+            $sameSite
+        );
+
+        $this->cookies[$name] = $cookie;
+    }
+
+    /**
+     * Deletes a cookie by expiring it.
+     */
+    public function deleteCookie(string $name, ?string $path = null, ?string $domain = null, ?bool $secure = null, ?bool $httponly = null, ?string $sameSite = Cookie::SAMESITE_LAX): void
+    {
+        $this->setCookie($name, '', -86400, $path, $domain, $secure, $httponly, $sameSite);
+    }
+
+    #[AsEventListener(event: KernelEvents::RESPONSE)]
+    public function onResponse(ResponseEvent $event): void
+    {
+        foreach ($this->cookies as $cookie) {
+            $event->getResponse()->headers->setCookie($cookie);
+        }
+    }
+
+    private function getRequest(): ?Request
+    {
+        if ($this->request instanceof Request) {
+            return $this->request;
+        }
+
+        return $this->request = $this->requestStack->getMainRequest();
+    }
+}

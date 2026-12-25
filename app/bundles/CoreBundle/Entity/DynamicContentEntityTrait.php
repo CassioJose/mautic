@@ -1,0 +1,67 @@
+<?php
+
+namespace Mautic\CoreBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+use Symfony\Component\Serializer\Attribute\Groups;
+
+trait DynamicContentEntityTrait
+{
+    /**
+     * Keep the default content set outside of $dynamicContent so that it can be used if $dynamicContent is emptied.
+     */
+    #[Groups(['email:read', 'email:write'])]
+    public static array $defaultDynamicContent = [
+        [
+            'tokenName' => 'Dynamic Content 1',
+            'content'   => 'Default Dynamic Content',
+            'filters'   => [
+                [
+                    'content' => null,
+                    'filters' => [
+                        [
+                            'glue'     => null,
+                            'field'    => null,
+                            'object'   => null,
+                            'type'     => null,
+                            'operator' => null,
+                            'display'  => null,
+                            'filter'   => null,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ];
+
+    /**
+     * @var array
+     */
+    #[Groups(['email:read', 'email:write'])]
+    #[ORM\Column(name: 'dynamic_content', type: 'array', nullable: true)]
+    private $dynamicContent = [];
+
+    public function getDynamicContent(): array
+    {
+        return (empty($this->dynamicContent)) ? $this->getDefaultDynamicContent() : $this->dynamicContent;
+    }
+
+    /**
+     * @return $this
+     */
+    public function setDynamicContent(?array $dynamicContent)
+    {
+        if (empty($dynamicContent)) {
+            $dynamicContent = $this->getDefaultDynamicContent();
+        }
+
+        $this->dynamicContent = $dynamicContent;
+
+        return $this;
+    }
+
+    public function getDefaultDynamicContent(): array
+    {
+        return self::$defaultDynamicContent;
+    }
+}

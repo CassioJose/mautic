@@ -1,0 +1,184 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\EmailBundle\Tests\MonitoredEmail\Processor;
+
+use Doctrine\ORM\EntityNotFoundException;
+use Mautic\CoreBundle\Helper\EmailAddressHelper;
+use Mautic\EmailBundle\Entity\Email;
+use Mautic\EmailBundle\Entity\Stat;
+use Mautic\EmailBundle\Entity\StatRepository;
+use Mautic\EmailBundle\Event\EmailReplyEvent;
+use Mautic\EmailBundle\Model\EmailStatModel;
+use Mautic\EmailBundle\MonitoredEmail\Message;
+use Mautic\EmailBundle\MonitoredEmail\Processor\Reply;
+use Mautic\EmailBundle\MonitoredEmail\Search\ContactFinder;
+use Mautic\EmailBundle\MonitoredEmail\Search\Result;
+use Mautic\LeadBundle\Entity\Lead;
+use Mautic\LeadBundle\Entity\LeadRepository;
+use Mautic\LeadBundle\Tracker\ContactTracker;
+use Monolog\Logger;
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\Attributes\TestDox;
+use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+
+#[AllowMockObjectsWithoutExpectations]
+final class ReplyTest extends TestCase
+{
+    /**
+     * @var MockObject&StatRepository
+     */
+    private MockObject $statRepo;
+
+    /**
+     * @var MockObject&EmailStatModel
+     */
+    private MockObject $emailStatModel;
+
+    /**
+     * @var MockObject&ContactFinder
+     */
+    private MockObject $contactFinder;
+
+    /**
+     * @var MockObject&EventDispatcherInterface
+     */
+    private MockObject $dispatcher;
+
+    /**
+     * @var MockObject&ContactTracker
+     */
+    private MockObject $contactTracker;
+
+    private Reply $processor;
+
+    /**
+     * @var MockObject&LeadRepository
+     */
+    private MockObject $leadRepository;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->statRepo           = $this->createMock(StatRepository::class);
+        $this->emailStatModel     = $this->createMock(EmailStatModel::class);
+        $this->contactFinder      = $this->createMock(ContactFinder::class);
+        $this->dispatcher         = $this->createMock(EventDispatcherInterface::class);
+        $this->contactTracker     = $this->createMock(ContactTracker::class);
+        $emailAddressHelper       = new EmailAddressHelper();
+        $this->leadRepository     = $this->createMock(LeadRepository::class);
+        $this->processor          = new Reply(
+            $this->emailStatModel,
+            $this->statRepo,
+            $this->contactFinder,
+            $this->dispatcher,
+            $this->createStub(Logger::class),
+            $this->contactTracker,
+            $emailAddressHelper,
+            $this->leadRepository
+        );
+    }
+
+    #[TestDox('Test that the message is processed appropriately')]
+    public function testContactIsFoundFromMessageAndDncRecordAdded(): void
+    {
+        // This tells us that a reply was found and processed
+        $this->emailStatModel->expects($this->once())
+            ->method('saveEntity');
+
+        $this->leadRepository->expects($this->atLeastOnce())
+            ->method('detachEntity');
+
+        $this->contactFinder->method('findByHash')
+            ->willReturnCallback(
+                function ($hash): Result {
+                    $stat = new Stat();
+                    $stat->setTrackingHash($hash);
+
+                    $lead = new Lead();
+                    $lead->setEmail('contact@email.com');
+                    $stat->setLead($lead);
+
+                    $email = new Email();
+                    $stat->setEmail($email);
+
+                    $result = new Result();
+                    $result->setStat($stat);
+                    $result->setContacts(
+                        [
+                            $lead,
+                        ]
+                    );
+
+                    return $result;
+                }
+            );
+
+        $message              = new Message();
+        $message->fromAddress = 'contact@email.com';
+        $message->textHtml    = <<<'BODY'
+<img src="http://test.com/email/123abc.gif" />
+BODY;
+
+        $this->processor->process($message);
+    }
+
+    public function testCreateReplyByHashIfStatNotFound(): void
+    {
+        $trackingHash = '@Stat#';
+
+        $this->statRepo->expects($this->once())
+            ->method('findOneBy')
+            ->with(['trackingHash' => $trackingHash])
+            ->willReturn(null);
+
+        $this->expectException(EntityNotFoundException::class);
+
+        $this->processor->createReplyByHash($trackingHash, 'api-msg1d');
+    }
+
+    public function testCreateReplyByHash(): void
+    {
+        $trackingHash = '@Stat#';
+        $contact      = new Lead();
+        $stat         = new Stat();
+        $stat->setLead($contact);
+
+        $this->statRepo->expects($this->once())
+            ->method('findOneBy')
+            ->with(['trackingHash' => $trackingHash])
+            ->willReturn($stat);
+
+        $this->emailStatModel->expects($this->once())
+            ->method('saveEntity')
+            ->with($this->isInstanceOf(Stat::class));
+
+        $this->dispatcher->expects($this->once())
+            ->method('hasListeners')
+            ->with(EmailReplyEvent::class)
+            ->willReturn(true);
+
+        $this->contactTracker->expects($this->once())
+            ->method('setTrackedContact')
+            ->with($contact);
+
+        $this->dispatcher->expects($this->once())
+            ->method('dispatch')
+            ->with($this->isInstanceOf(EmailReplyEvent::class));
+
+        $this->processor->createReplyByHash($trackingHash, 'api-msg1d');
+
+        $this->assertTrue($stat->isRead());
+        $this->assertInstanceOf(\DateTime::class, $stat->getDateRead());
+
+        $replies = $stat->getReplies();
+        $this->assertCount(1, $replies);
+        $reply = $replies->first();
+        $this->assertSame($stat, $reply->getStat());
+        $this->assertSame('api-msg1d', $reply->getMessageId());
+    }
+}

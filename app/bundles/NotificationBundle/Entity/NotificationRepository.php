@@ -1,0 +1,227 @@
+<?php
+
+namespace Mautic\NotificationBundle\Entity;
+
+use Doctrine\ORM\Query;
+use Doctrine\ORM\QueryBuilder;
+use Mautic\CoreBundle\Entity\CommonRepository;
+
+/**
+ * @extends CommonRepository<Notification>
+ */
+final class NotificationRepository extends CommonRepository
+{
+    public function getEntities(array $args = []): iterable
+    {
+        $q = $this->createQueryBuilder('e', 'e.id');
+        if (empty($args['iterable_mode'])) {
+            $q->leftJoin('e.category', 'c');
+        }
+
+        $args['qb'] = $q;
+
+        return parent::getEntities($args);
+    }
+
+    /**
+     * Get amounts of sent and read notifications.
+     */
+    public function getSentReadCount(): array
+    {
+        $q = $this->createQueryBuilder('e');
+        $q->select('SUM(e.sentCount) as sent_count, SUM(e.readCount) as read_count');
+        $results = $q->getQuery()->getSingleResult(Query::HYDRATE_ARRAY);
+
+        $results['sent_count'] ??= 0;
+        $results['read_count'] ??= 0;
+
+        return $results;
+    }
+
+    protected function addSearchCommandWhereClause(QueryBuilder|\Doctrine\DBAL\Query\QueryBuilder $queryBuilder, \stdClass $filter): array
+    {
+        [$expr, $parameters] = $this->addStandardSearchCommandWhereClause($queryBuilder, $filter);
+        if ($expr) {
+            return [$expr, $parameters];
+        }
+
+        $command         = $filter->command;
+        $unique          = $this->generateRandomParameterName();
+        $returnParameter = false; // returning a parameter that is not used will lead to a Doctrine error
+
+        switch ($command) {
+            case $this->translator->trans('mautic.core.searchcommand.lang'):
+            case $this->translator->trans('mautic.core.searchcommand.lang', [], null, 'en_US'):
+                $langUnique      = $this->generateRandomParameterName();
+                $langValue       = $filter->string.'_%';
+                $forceParameters = [
+                    $langUnique => $langValue,
+                    $unique     => $filter->string,
+                ];
+                $expr = $queryBuilder->expr()->or(
+                    $queryBuilder->expr()->eq('e.language', ":{$unique}"),
+                    $queryBuilder->expr()->like('e.language', ":{$langUnique}")
+                );
+                $returnParameter = true;
+                break;
+        }
+
+        if ($expr && $filter->not) {
+            $expr = $queryBuilder->expr()->not($expr);
+        }
+
+        if (!empty($forceParameters)) {
+            $parameters = $forceParameters;
+        } elseif ($returnParameter) {
+            $string     = ($filter->strict) ? $filter->string : "%{$filter->string}%";
+            $parameters = ["{$unique}" => $string];
+        }
+
+        return [$expr, $parameters];
+    }
+
+    /**
+     * @return string[]
+     */
+    public function getSearchCommands(): array
+    {
+        $commands = [
+            'mautic.core.searchcommand.ispublished',
+            'mautic.core.searchcommand.isunpublished',
+            'mautic.core.searchcommand.isuncategorized',
+            'mautic.core.searchcommand.ismine',
+            'mautic.core.searchcommand.category',
+            'mautic.core.searchcommand.lang',
+        ];
+
+        return array_merge($commands, parent::getSearchCommands());
+    }
+
+    /**
+     * @return array<array<string>>
+     */
+    protected function getDefaultOrder(): array
+    {
+        return [
+            ['e.name', 'ASC'],
+        ];
+    }
+
+    public function getTableAlias(): string
+    {
+        return 'e';
+    }
+
+    /**
+     * Up the click/sent counts.
+     */
+    public function upCount(int|string $id, string $type = 'sent', int $increaseBy = 1): void
+    {
+        try {
+            $q = $this->getEntityManager()->getConnection()->createQueryBuilder();
+
+            $q->update(MAUTIC_TABLE_PREFIX.'push_notifications')
+                ->set($type.'_count', $type.'_count + '.$increaseBy)
+                ->where('id = '.(int) $id);
+
+            $q->executeStatement();
+        } catch (\Exception) {
+            // not important
+        }
+    }
+
+    /**
+     * @param string|array<int|string> $search
+     */
+    public function getNotificationList(string|array $search = '', int $limit = 10, int $start = 0, bool $viewOther = false, ?string $notificationType = null): array
+    {
+        $q = $this->createQueryBuilder('e');
+        $q->select('partial e.{id, name, language}');
+
+        if (!empty($search)) {
+            if (is_array($search)) {
+                $search = array_map(intval(...), $search);
+                $q->andWhere($q->expr()->in('e.id', ':search'))
+                    ->setParameter('search', $search);
+            } else {
+                $q->andWhere($q->expr()->like('e.name', ':search'))
+                    ->setParameter('search', "%{$search}%");
+            }
+        }
+
+        if (!$viewOther) {
+            $q->andWhere($q->expr()->eq('e.createdBy', ':id'))
+                ->setParameter('id', $this->currentUser->getId());
+        }
+
+        if (!empty($notificationType)) {
+            $q->andWhere(
+                $q->expr()->eq('e.notificationType', $q->expr()->literal($notificationType))
+            );
+        }
+
+        $q->andWhere('e.mobile != 1');
+
+        $q->orderBy('e.name');
+
+        if (!empty($limit)) {
+            $q->setFirstResult($start)
+                ->setMaxResults($limit);
+        }
+
+        return $q->getQuery()->getArrayResult();
+    }
+
+    /**
+     * @param string|array<mixed> $search
+     * @param array<mixed>        $options
+     *
+     * @return array<int, array<string, int|string>>
+     */
+    public function getMobileNotificationList(string|array $search = '', int $limit = 10, int $start = 0, bool $viewOther = false, array $options = []): array
+    {
+        $q = $this->createQueryBuilder('e');
+        $q->select('partial e.{id, name, language}');
+
+        if (!empty($search)) {
+            if (is_array($search)) {
+                $search = array_map(intval(...), $search);
+                $q->andWhere($q->expr()->in('e.id', ':search'))
+                    ->setParameter('search', $search);
+            } else {
+                $q->andWhere($q->expr()->like('e.name', ':search'))
+                    ->setParameter('search', "%{$search}%");
+            }
+        }
+
+        if (!$viewOther) {
+            $q->andWhere($q->expr()->eq('e.createdBy', ':id'))
+                ->setParameter('id', $this->currentUser->getId());
+        }
+
+        if (!empty($options['notification_type'])) {
+            $q->andWhere(
+                $q->expr()->eq('e.notificationType', $q->expr()->literal($options['notification_type']))
+            );
+        }
+
+        if (!empty($options['top_level']) && 'translation' === $options['top_level']) {
+            $q->andWhere($q->expr()->isNull('e.translationParent'));
+        }
+
+        if (!empty($options['ignore_ids'])) {
+            $q->andWhere($q->expr()->notIn('e.id', $options['ignore_ids']));
+        }
+
+        $q->andWhere('e.mobile = 1');
+
+        $q->orderBy('e.name');
+
+        if (!empty($limit)) {
+            $q->setFirstResult($start)
+                ->setMaxResults($limit);
+        }
+
+        return $q->getQuery()->getArrayResult();
+    }
+}

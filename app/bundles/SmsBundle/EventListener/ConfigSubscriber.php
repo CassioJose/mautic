@@ -1,0 +1,26 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\SmsBundle\EventListener;
+
+use Mautic\ConfigBundle\Event\ConfigBuilderEvent;
+use Mautic\SmsBundle\Form\Type\ConfigType;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+
+final class ConfigSubscriber
+{
+    #[AsEventListener(
+        event: ConfigBuilderEvent::class,
+    )]
+    public function onConfigGenerate(ConfigBuilderEvent $event): void
+    {
+        $event->addForm([
+            'bundle'     => 'SmsBundle',
+            'formAlias'  => 'smsconfig',
+            'formType'   => ConfigType::class,
+            'formTheme'  => '@MauticSms/FormTheme/Config/_config_smsconfig_widget.html.twig',
+            'parameters' => $event->getParametersFromConfig('MauticSmsBundle'),
+        ]);
+    }
+}

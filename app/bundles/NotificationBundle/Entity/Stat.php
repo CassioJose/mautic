@@ -1,0 +1,380 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mautic\NotificationBundle\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+use Mautic\ApiBundle\Serializer\Driver\ApiMetadataDriver;
+use Mautic\CoreBundle\Entity\IpAddress;
+use Mautic\LeadBundle\Entity\Lead;
+use Mautic\LeadBundle\Entity\LeadList;
+
+#[ORM\Entity(repositoryClass: StatRepository::class)]
+#[ORM\Table(name: self::TABLE_NAME)]
+#[ORM\Index(name: 'stat_notification_search', columns: ['notification_id', 'lead_id'])]
+#[ORM\Index(name: 'stat_notification_clicked_search', columns: ['is_clicked'])]
+#[ORM\Index(name: 'stat_notification_hash_search', columns: ['tracking_hash'])]
+#[ORM\Index(name: 'stat_notification_source_search', columns: ['source', 'source_id'])]
+#[ORM\ChangeTrackingPolicy('DEFERRED_EXPLICIT')]
+class Stat
+{
+    public const string TABLE_NAME = 'push_notification_stats';
+
+    /**
+     * @var int|string
+     */
+    #[ORM\Id]
+    #[ORM\Column(type: 'bigint', options: ['unsigned' => true])]
+    #[ORM\GeneratedValue]
+    private $id;
+
+    #[ORM\ManyToOne(targetEntity: Notification::class, inversedBy: 'stats')]
+    #[ORM\JoinColumn(name: 'notification_id', onDelete: 'SET NULL')]
+    private ?Notification $notification = null;
+
+    #[ORM\ManyToOne(targetEntity: Lead::class)]
+    #[ORM\JoinColumn(name: 'lead_id', onDelete: 'SET NULL')]
+    private ?Lead $lead = null;
+
+    #[ORM\ManyToOne(targetEntity: LeadList::class)]
+    #[ORM\JoinColumn(name: 'list_id', onDelete: 'SET NULL')]
+    private ?LeadList $list = null;
+
+    #[ORM\ManyToOne(targetEntity: IpAddress::class, cascade: ['persist', 'detach'])]
+    #[ORM\JoinColumn(name: 'ip_id', onDelete: 'SET NULL')]
+    private ?IpAddress $ipAddress = null;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_sent', type: 'datetime')]
+    private $dateSent;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_read', type: 'datetime', nullable: true)]
+    private $dateRead;
+
+    /**
+     * @var bool
+     */
+    #[ORM\Column(name: 'is_clicked', type: 'boolean')]
+    private $isClicked = false;
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'date_clicked', type: 'datetime', nullable: true)]
+    private $dateClicked;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(name: 'tracking_hash', type: 'string', length: 191, nullable: true)]
+    private $trackingHash;
+
+    /**
+     * @var int|null
+     */
+    #[ORM\Column(name: 'retry_count', type: 'integer', nullable: true)]
+    private $retryCount = 0;
+
+    /**
+     * @var string|null
+     */
+    #[ORM\Column(type: 'string', length: 191, nullable: true)]
+    private $source;
+
+    /**
+     * @var int|null
+     */
+    #[ORM\Column(name: 'source_id', type: 'integer', nullable: true)]
+    private $sourceId;
+
+    /**
+     * @var array
+     */
+    #[ORM\Column(type: 'array', nullable: true)]
+    private $tokens = [];
+
+    /**
+     * @var int|null
+     */
+    #[ORM\Column(name: 'click_count', type: 'integer', nullable: true)]
+    private $clickCount;
+
+    /**
+     * @var array
+     */
+    #[ORM\Column(name: 'click_details', type: 'array', nullable: true)]
+    private $clickDetails = [];
+
+    /**
+     * @var \DateTimeInterface
+     */
+    #[ORM\Column(name: 'last_clicked', type: 'datetime', nullable: true)]
+    private $lastClicked;
+
+    /**
+     * Prepares the metadata for API usage.
+     */
+    public static function loadApiMetadata(ApiMetadataDriver $metadata): void
+    {
+        $metadata->setGroupPrefix('stat')
+            ->addProperties(
+                [
+                    'id',
+                    'ipAddress',
+                    'dateSent',
+                    'isClicked',
+                    'dateClicked',
+                    'retryCount',
+                    'source',
+                    'clickCount',
+                    'lastClicked',
+                    'sourceId',
+                    'trackingHash',
+                    'lead',
+                    'notification',
+                ]
+            )
+            ->build();
+    }
+
+    /**
+     * @return \DateTimeInterface|null
+     */
+    public function getDateClicked()
+    {
+        return $this->dateClicked;
+    }
+
+    public function setDateClicked(?\DateTimeInterface $dateClicked): void
+    {
+        $this->dateClicked = $dateClicked;
+    }
+
+    /**
+     * @return \DateTimeInterface|null
+     */
+    public function getDateSent()
+    {
+        return $this->dateSent;
+    }
+
+    public function setDateSent(\DateTimeInterface $dateSent): void
+    {
+        $this->dateSent = $dateSent;
+    }
+
+    public function getNotification(): ?Notification
+    {
+        return $this->notification;
+    }
+
+    public function setNotification(?Notification $notification = null): void
+    {
+        $this->notification = $notification;
+    }
+
+    public function getId(): int
+    {
+        return (int) $this->id;
+    }
+
+    public function getIpAddress(): ?IpAddress
+    {
+        return $this->ipAddress;
+    }
+
+    public function setIpAddress(?IpAddress $ip): void
+    {
+        $this->ipAddress = $ip;
+    }
+
+    /**
+     * @return bool
+     */
+    public function getIsClicked()
+    {
+        return $this->isClicked;
+    }
+
+    public function setIsClicked(?bool $isClicked): void
+    {
+        $this->isClicked = $isClicked;
+    }
+
+    public function getLead(): ?Lead
+    {
+        return $this->lead;
+    }
+
+    public function setLead(?Lead $lead = null): void
+    {
+        $this->lead = $lead;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getTrackingHash()
+    {
+        return $this->trackingHash;
+    }
+
+    public function setTrackingHash(?string $trackingHash): void
+    {
+        $this->trackingHash = $trackingHash;
+    }
+
+    public function getList(): ?LeadList
+    {
+        return $this->list;
+    }
+
+    public function setList(?LeadList $list): void
+    {
+        $this->list = $list;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getRetryCount()
+    {
+        return $this->retryCount;
+    }
+
+    public function setRetryCount(?int $retryCount): void
+    {
+        $this->retryCount = $retryCount;
+    }
+
+    public function upRetryCount(): void
+    {
+        ++$this->retryCount;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getSource()
+    {
+        return $this->source;
+    }
+
+    public function setSource(?string $source): void
+    {
+        $this->source = $source;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getSourceId()
+    {
+        return $this->sourceId;
+    }
+
+    public function setSourceId(?int $sourceId): void
+    {
+        $this->sourceId = (int) $sourceId;
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    public function getTokens(): array
+    {
+        return $this->tokens;
+    }
+
+    public function setTokens(array $tokens): void
+    {
+        $this->tokens = $tokens;
+    }
+
+    /**
+     * @return int|null
+     */
+    public function getClickCount()
+    {
+        return $this->clickCount;
+    }
+
+    public function setClickCount(?int $clickCount): static
+    {
+        $this->clickCount = $clickCount;
+
+        return $this;
+    }
+
+    public function addClickDetails(mixed $details): void
+    {
+        $this->clickDetails[] = $details;
+
+        ++$this->clickCount;
+    }
+
+    /**
+     * Up the sent count.
+     */
+    public function upClickCount(): static
+    {
+        $count            = (int) $this->clickCount + 1;
+        $this->clickCount = $count;
+
+        return $this;
+    }
+
+    /**
+     * @return \DateTimeInterface|null
+     */
+    public function getLastClicked()
+    {
+        return $this->lastClicked;
+    }
+
+    public function setLastClicked(\DateTime $lastClicked): static
+    {
+        $this->lastClicked = $lastClicked;
+
+        return $this;
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    public function getClickDetails(): array
+    {
+        return $this->clickDetails;
+    }
+
+    public function setClickDetails(array $clickDetails): static
+    {
+        $this->clickDetails = $clickDetails;
+
+        return $this;
+    }
+
+    /**
+     * @return \DateTimeInterface|null
+     */
+    public function getDateRead()
+    {
+        return $this->dateRead;
+    }
+
+    /**
+     * @param \DateTime $dateRead
+     */
+    public function setDateRead($dateRead): static
+    {
+        $this->dateRead = $dateRead;
+
+        return $this;
+    }
+}
